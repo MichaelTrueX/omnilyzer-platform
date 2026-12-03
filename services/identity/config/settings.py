@@ -13,6 +13,7 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 
 
 def required(name):
+    """Fail closed when a mandatory existing runtime setting is absent."""
     value = os.environ.get(name, "")
     if not value:
         raise RuntimeError("required identity configuration missing: " + name)
@@ -73,6 +74,27 @@ if _guardian_flag not in ("0", "1"):
     raise RuntimeError("invalid guardian email release flag")
 GUARDIAN_EMAIL_ENABLED = _guardian_flag == "1"
 
+
+# Section: School administration is separately approved and OFF by default.
+# Reuse the BFF session/CSRF and existing SQL110 contracts, with two distinct
+# restricted logins and a separate server-only 32-byte curriculum key.
+_school_admin_flag = os.environ.get("SUMLAUDE_SCHOOL_ADMIN_ENABLED", "0")
+if _school_admin_flag not in ("0", "1"):
+    raise RuntimeError("invalid school administrator release flag")
+SCHOOL_ADMIN_ENABLED = _school_admin_flag == "1"
+SCHOOL_ADMIN_ISSUER_DSN = os.environ.get("SUMLAUDE_SCHOOL_ADMIN_ISSUER_DSN", "")
+SCHOOL_ADMIN_DSN = os.environ.get("SUMLAUDE_SCHOOL_ADMIN_DSN", "")
+_school_admin_key = os.environ.get("SUMLAUDE_SCHOOL_ADMIN_KEY_HEX", "")
+SCHOOL_ADMIN_ATTESTATION_KEY = b""
+if SCHOOL_ADMIN_ENABLED:
+    if (not SCHOOL_ADMIN_ISSUER_DSN or not SCHOOL_ADMIN_DSN
+            or SCHOOL_ADMIN_ISSUER_DSN == SCHOOL_ADMIN_DSN
+            or len(_school_admin_key) != 64
+            or any(char not in "0123456789abcdef" for char in _school_admin_key)
+            or OIDC_ISSUER != "https://login.omnilyzer.ai/realms/omnilyzer"):
+        raise RuntimeError("dedicated school administrator configuration required")
+    SCHOOL_ADMIN_ATTESTATION_KEY = bytes.fromhex(_school_admin_key)
+
 ROOT_URLCONF = "config.urls"
 USE_TZ = True
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
@@ -93,6 +115,8 @@ SESSION_COOKIE_HTTPONLY = True
 SESSION_COOKIE_SAMESITE = "Lax"
 SESSION_COOKIE_PATH = "/"
 SESSION_COOKIE_AGE = IDENTITY_IDLE_SECONDS
+# In-lock admin finalization must not be followed by an outer stale resave.
+SESSION_SAVE_EVERY_REQUEST = False
 CSRF_COOKIE_SECURE = True
 CSRF_COOKIE_HTTPONLY = False
 CSRF_COOKIE_SAMESITE = "Lax"

@@ -2,7 +2,7 @@
 Purpose: Product-origin confidential OIDC BFF routes with non-cacheable auth
     responses. S03 retains sole authority for private learner API admission.
 Related: services/identity/config/{settings,urls}.py,
-    services/identity/identity_bff/{oidc,issuer}.py,
+    services/identity/identity_bff/{oidc,issuer,school_admin}.py,
     services/identity/tests/test_identity.py.
 """
 import hmac
@@ -19,10 +19,11 @@ from django.middleware.csrf import get_token, rotate_token
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_POST
 
-from . import issuer, oidc, guardian
+from . import issuer, oidc, guardian, school_admin
 
 
 def _fail(status=401):
+    """Return the existing generic authentication failure without private detail."""
     return JsonResponse({"error": "authentication unavailable"}, status=status)
 
 
@@ -56,9 +57,11 @@ class ExactOriginMiddleware:
     from being treated as a cross-host trusted Origin for browser mutations.
     """
     def __init__(self, get_response):
+        """Retain the next existing Django middleware handler."""
         self.get_response = get_response
 
     def __call__(self, request):
+        """Reject unapproved hosts and exact-origin mismatches before the view."""
         try:
             origin = _exact_origin(request)
         except DisallowedHost:
@@ -84,6 +87,7 @@ def _signed_return_path(request):
 
 
 def _product_cookie(response, cookie):
+    """Deliver only the opaque Secure HttpOnly Native session cookie."""
     response.set_cookie("__Host-sumlaude_session", cookie,
         max_age=settings.PRODUCT_SESSION_SECONDS, secure=True, httponly=True,
         samesite="Lax", path="/")
@@ -91,6 +95,7 @@ def _product_cookie(response, cookie):
 
 
 def _clear_product_cookie(response):
+    """Remove the host-only Native cookie after logout or failed pairing."""
     response.delete_cookie("__Host-sumlaude_session", path="/", samesite="Lax")
     return response
 
@@ -129,6 +134,7 @@ def _identity_active(request):
 
 
 def _active(request):
+    """Require existing signed identity, Native digest and current admission choice."""
     value = _identity_active(request)
     if not value or not request.session.get("s03_digest"):
         return None
@@ -140,7 +146,11 @@ def _active(request):
 
 
 def _revoke_existing(request):
-    """Revoke the previously admitted S03 cookie before replacement."""
+    """Revoke admin capability and the previously admitted S03 cookie."""
+    context = request.session.get(school_admin.SESSION_KEY)
+    if context is not None:
+        school_admin.revoke(context)
+        request.session.pop(school_admin.SESSION_KEY, None)
     old_digest = request.session.get("s03_digest")
     if old_digest:
         issuer.revoke(old_digest)
@@ -169,7 +179,9 @@ def _persist_issued_session(request, digest):
 
 @never_cache
 @require_GET
+@school_admin.identity_session_lock
 def login(request):
+    """Start the existing one-use confidential OIDC transaction."""
     # One pending transaction per browser, 5-minute state lifetime.
     state, nonce = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
     verifier, challenge = oidc.pkce()
@@ -194,7 +206,9 @@ def login(request):
 
 @never_cache
 @require_GET
+@school_admin.identity_session_lock
 def callback(request):
+    """Verify the exact signed OIDC callback and persist the rotated identity."""
     transaction = request.session.pop("transaction", None)
     request.session.modified = True
     if not isinstance(transaction, dict):
@@ -272,6 +286,7 @@ def callback(request):
 @never_cache
 @require_GET
 def session_state(request):
+    """Project the current sign-in and onboarding state without token material."""
     principal = _active(request)
     if not principal:
         if settings.REQUIRE_GTM_ADULT_CHOICE:
@@ -299,12 +314,15 @@ def session_state(request):
 
 @never_cache
 @require_GET
+@school_admin.identity_session_lock
 def csrf(request):
+    """Return a masked token for the existing server-held Django CSRF secret."""
     return JsonResponse({"csrf_token": get_token(request)})
 
 
 @never_cache
 @require_POST
+@school_admin.identity_session_lock
 def age_choice(request):
     """CSRF-checked 18+ choice, tied only to the signed OIDC Django session.
 
@@ -389,6 +407,7 @@ def age_choice(request):
 
 @never_cache
 @require_POST
+@school_admin.identity_session_lock
 def guardian_continue(request):
     """Issue only after Native confirms this signed learner's guardian consent."""
     if not settings.GUARDIAN_EMAIL_ENABLED:
@@ -424,7 +443,9 @@ def guardian_continue(request):
 
 @never_cache
 @require_POST
+@school_admin.identity_session_lock
 def refresh(request):
+    """Revalidate the same provider identity and replace admitted product access."""
     principal = _active(request)
     if not principal:
         # A stale Django identity must not leave the browser holding a
@@ -472,7 +493,9 @@ def refresh(request):
 
 @never_cache
 @require_POST
+@school_admin.identity_session_lock
 def logout(request):
+    """Revoke product capabilities before flushing the local identity session."""
     try:
         _revoke_existing(request)
     except issuer.AdmissionError:
