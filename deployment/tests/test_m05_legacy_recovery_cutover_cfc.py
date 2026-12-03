@@ -55,6 +55,11 @@ class PinnedSourceConfigTests(unittest.TestCase):
                                       if a["source_sha256"][k]!=b["source_sha256"][k]},
                                      {"deployment/analytics_executor.py",
                                       "deployment/analytics_route_journal.py"})
+                    # The exact reviewed manifest, not only the set of
+                    # changed keys, is the authority for each new file hash.
+                    manifest=json.loads(m.MANIFEST.read_bytes())
+                    for relative, digest in manifest["replacement_sha256"].items():
+                        self.assertEqual(b["source_sha256"][relative], digest)
                 else:
                     self.assertEqual(new, old.replace(m.OLD_ROOT.encode(),
                                                        m.NEW_ROOT.encode()))

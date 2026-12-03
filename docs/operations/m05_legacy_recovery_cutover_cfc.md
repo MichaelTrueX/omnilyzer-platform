@@ -102,3 +102,8 @@ stage/cutover. No Task014 JTI replay or PROD change is allowed.
 ## Current source - 24 November 2026
 
 Prior root target 17972bff312a3df7c6e5e4f3d83b239b9b11aba1 is superseded by fcd56406e350b9b20ba107f357d18c0dfb7e6985. The corrected root attestation uses a separate root-controlled staging directory. New reviewed source-stage manifest SHA256 dded55ab8a8773c74ba5ac909628cf266849b1e09c66bcc9ee6c75710494d645 and new stage operator SHA256 fc15016de7525804d766c1dccf19957d1675e5e2bf8800b321196c5531e08295. All four future cutover payload hashes are pinned in the current operator, stored privately under .delivery/m05-pr316-recovery-cutover-fcd564-20261124/payload. Historical root verification must not be reused for this revised operator.
+
+## Current verified candidate - 4 December 2026
+
+The cutover permits only the exact historical signed Analytics0.16.0 generation2 green route, verified by stable_legacy_state() before changes. Older ordinary generation2 routes without a durable completion receipt remain outside this source-specific recovery path and HOLD. No old FINISHED replay row alone becomes a release approval.
+Current target de66cb459eaeb801e52e8346643dacb98b9d61dc, manifest SHA256 b08bfb4d8d2c4217e4c5be252ee0a4b9ea14aade8a4ede01999171637341955c, source-stage operator SHA256 0b847d9162ba6d24a72199940c172550d14ea6306bea1f104d8565f9f62c6ee7. Four new cutover payloads at .delivery/m05-pr316-recovery-cutover-de66-20261204/payload; their signed source_sha256 values are now checked against the manifest replacement SHA256 by source-only regression tests. No root mutation or Task014 dispatch is implied.

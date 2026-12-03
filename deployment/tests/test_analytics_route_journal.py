@@ -53,6 +53,29 @@ def approval(**overrides):
     }
 
 
+class ExclusiveReceiptRenameTests(unittest.TestCase):
+    """Exercise actual Linux NOREPLACE semantics on a disposable directory."""
+
+    def test_fsync_ready_receipt_is_published_once_with_one_link(self):
+        from deployment.analytics_route_journal import (
+            _rename_completed_receipt_exclusive,
+        )
+        with tempfile.TemporaryDirectory(prefix="m05-rename-noreplace-") as temp:
+            root = Path(temp)
+            fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+            self.addCleanup(os.close, fd)
+            pending = ".completion-" + "a" * 64 + "-ff.pending"
+            final = "completion-" + "a" * 64 + ".json"
+            (root / pending).write_bytes(b"first exact receipt")
+            _rename_completed_receipt_exclusive(fd, pending, final)
+            self.assertFalse((root / pending).exists())
+            self.assertEqual((root / final).read_bytes(), b"first exact receipt")
+            self.assertEqual((root / final).stat().st_nlink, 1)
+            (root / pending).write_bytes(b"malicious overwrite")
+            with self.assertRaises(AnalyticsRouteJournalUnavailable):
+                _rename_completed_receipt_exclusive(fd, pending, final)
+            self.assertEqual((root / final).read_bytes(), b"first exact receipt")
+
 class AnalyticsRouteJournalTests(unittest.TestCase):
     """Use real kernel file permissions, fsync, rename and readback."""
 
