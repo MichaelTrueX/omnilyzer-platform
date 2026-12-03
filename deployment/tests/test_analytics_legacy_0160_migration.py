@@ -1,4 +1,8 @@
-"""Negative read-only source tests of one exact old root OAT lineage."""
+"""File: deployment/tests/test_analytics_legacy_0160_migration.py
+Purpose: Negative read-only tests for one exact historical root OAT lineage.
+Related: deployment/analytics_legacy_0160_migration.py,
+         deployment/analytics_route_journal.py and replay_sqlite.py.
+"""
 from __future__ import annotations
 
 import copy
@@ -15,6 +19,7 @@ from deployment.analytics_legacy_0160_migration import (
     _validate_historical_documents, _preflight, _apply, main,
     _held_replay_evidence, _live_uid991_route,
     _publish_root_protected_certificate,
+    _require_same_certificate_filesystem,
     _review_root_installed_operator_path,
 )
 from deployment.analytics_route_journal import (
@@ -193,6 +198,22 @@ class HistoricalRootOATLineageTests(unittest.TestCase):
 
 
 
+class CertificateFilesystemPreflightTests(unittest.TestCase):
+    """Check split mounts are denied before any root staging write."""
+
+    def test_root_oat_and_uid991_route_must_have_same_device(self):
+        from deployment import analytics_legacy_0160_migration as m
+        from types import SimpleNamespace
+        def device(path):
+            return SimpleNamespace(st_dev=7 if path == m._OAT else 8)
+        with patch.object(m.os, "lstat", side_effect=device):
+            with self.assertRaises(ValueError):
+                _require_same_certificate_filesystem()
+        with patch.object(m.os, "lstat",
+                          return_value=SimpleNamespace(st_dev=7)):
+            self.assertIsNone(_require_same_certificate_filesystem())
+
+
 class RootProtectedCertificatePublicationTests(unittest.TestCase):
     """Verify exact root-stage versus unprivileged destination boundaries."""
 
@@ -241,6 +262,43 @@ class RootProtectedCertificatePublicationTests(unittest.TestCase):
         self.assertEqual((self.proofs / self.name).stat().st_nlink, 1)
         self.assertEqual((self.proofs / self.name).read_bytes(),
                          b"test-only-canonical-bytes")
+
+    def _assert_post_unlink_sync_failure_remains_denied(self, failure_index):
+        """An error after unlink may never leave a reader-accepted HOLD."""
+        real_unlink = os.unlink
+        real_fsync = os.fsync
+        phases = {"after_unlink": False, "syncs": 0}
+        def observe_unlink(path, **kwargs):
+            result = real_unlink(path, **kwargs)
+            if path == self.stage and kwargs.get("dir_fd") == self.oat_fd:
+                phases["after_unlink"] = True
+            return result
+        def fail_one_sync(fd):
+            if phases["after_unlink"]:
+                phases["syncs"] += 1
+                if phases["syncs"] == failure_index:
+                    raise OSError("injected post-unlink sync failure")
+            return real_fsync(fd)
+        with (patch("deployment.analytics_legacy_0160_migration.os.unlink",
+                    side_effect=observe_unlink),
+              patch("deployment.analytics_legacy_0160_migration.os.fsync",
+                    side_effect=fail_one_sync),
+              self.assertRaises(OSError)):
+            self.run_publish(b"test-only-canonical-bytes")
+        self.assertGreaterEqual(phases["syncs"], failure_index)
+        if (self.proofs / self.name).exists():
+            # The root-held pending hardlink prevents UID991 from accepting
+            # an otherwise complete but uncommitted visible certificate.
+            self.assertEqual((self.proofs / self.name).stat().st_nlink, 2)
+            self.assertTrue((self.oat / self.stage).exists())
+        else:
+            self.assertFalse((self.proofs / self.name).exists())
+
+    def test_post_unlink_oat_sync_failure_is_non_authoritative(self):
+        self._assert_post_unlink_sync_failure_remains_denied(1)
+
+    def test_post_unlink_proofs_sync_failure_is_non_authoritative(self):
+        self._assert_post_unlink_sync_failure_remains_denied(2)
 
     def test_failed_sync_keeps_authoritative_final_name_absent(self):
         real_sync = os.fsync

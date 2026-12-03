@@ -1597,6 +1597,16 @@ class OrdinaryCommittedRestartTests(ReplayTestCase):
             )
         self.assertIsNone(self.journal.read_completed_release(self.request_hash))
 
+    def test_valid_completion_cannot_override_unfinished_replay(self):
+        """A real receipt alone never admits a currently executing JTI."""
+        self.finish()
+        self.assertIsNotNone(self.journal.read_completed_release(self.request_hash))
+        self.assertIsNone(self.attempt())
+        with patch("deployment.analytics_executor._read_analytics_execution_status",
+                   return_value="executing"):
+            with self.assertRaises(ExecutorUnavailableError):
+                self.attempt()
+
     def test_completion_certificate_tamper_and_symlink_are_hold(self):
         self.finish()
         certificate = (Path(self.journal._directory) / "executions"

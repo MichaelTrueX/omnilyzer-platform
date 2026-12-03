@@ -1,4 +1,7 @@
-"""One-time root-attested legacy0.16.0 OAT completion migration, DEV ONLY.
+"""File: deployment/analytics_legacy_0160_migration.py
+Purpose: One-time root-attested legacy0.16.0 OAT completion migration, DEV ONLY.
+Related: deployment/analytics_route_journal.py, deployment/replay_sqlite.py,
+         deployment/tests/test_analytics_legacy_0160_migration.py.
 
 NOT an Analytics deployment tool: no registry, request, OIDC refresh, replay
 insertion, Docker write, RootlessKit switch, service restart or PROD action.
@@ -291,6 +294,12 @@ print('M05_LEGACY_UID991_ACTIVE_IMAGE_ROUTE_PASS')
         _fail()
 
 
+def _require_same_certificate_filesystem() -> None:
+    """Reject an OAT/route split mount before a root pending file exists."""
+    if os.lstat(_OAT).st_dev != os.lstat(_ROUTE).st_dev:
+        _fail()
+
+
 def _preflight() -> tuple[dict[str, object], bytes]:
     if (os.getuid(),os.geteuid(),os.getgid(),os.getegid()) != (0,0,0,0):
         _fail()
@@ -309,6 +318,8 @@ def _preflight() -> tuple[dict[str, object], bytes]:
     }
     documents={name:_json(body) for name,body in originals.items()}
     _check_directory(_ROUTE,uid=991,gid=991,mode=0o700)
+    # Deny EXDEV before creating an irrevocable root staging artifact.
+    _require_same_certificate_filesystem()
     # Existing, partial, or symlinked evidence means the one-time minting
     # transaction has already been attempted. Never report a fresh preflight
     # as PASS in that state and never erase/overwrite it.
@@ -384,8 +395,45 @@ def _publish_root_protected_certificate(
     # UID991's reader rejects link count two until root completes the gate.
     os.fsync(proofs_fd)
     os.unlink(stage, dir_fd=oat_fd)
-    os.fsync(oat_fd)
-    os.fsync(proofs_fd)
+    try:
+        # If either post-unlink durability barrier fails, the UID991 reader
+        # must not be left accepting a single-link certificate after HOLD.
+        os.fsync(oat_fd)
+        os.fsync(proofs_fd)
+    except Exception:
+        # Restore a root-protected second link before returning HOLD.
+        # Only restore the previously published inode, never an unrelated
+        # UID991-controlled replacement of the visible destination.
+        try:
+            final_stat = os.stat(
+                CERTIFICATE_NAME, dir_fd=proofs_fd, follow_symlinks=False,
+            )
+            if (final_stat.st_dev, final_stat.st_ino, final_stat.st_uid,
+                    final_stat.st_gid, stat.S_IMODE(final_stat.st_mode),
+                    final_stat.st_nlink) != (
+                st.st_dev, st.st_ino, st.st_uid, st.st_gid, 0o440, 1
+            ):
+                _fail()
+            os.link(
+                CERTIFICATE_NAME, stage, src_dir_fd=proofs_fd,
+                dst_dir_fd=oat_fd, follow_symlinks=False,
+            )
+            # Link count two always fails the UID991 reader.
+            restored = os.stat(
+                stage, dir_fd=oat_fd, follow_symlinks=False,
+            )
+            if (restored.st_dev, restored.st_ino, restored.st_nlink) != (
+                st.st_dev, st.st_ino, 2
+            ):
+                _fail()
+            os.fsync(oat_fd)
+            os.fsync(proofs_fd)
+        except Exception:
+            # Never silently claim root completion when compensation fails.
+            # A denied reader must be demonstrated before HOLD is returned.
+            os.unlink(CERTIFICATE_NAME, dir_fd=proofs_fd)
+            os.fsync(proofs_fd)
+        raise
 
 
 def _apply(document: dict[str, object], before: bytes) -> None:
@@ -397,6 +445,7 @@ def _apply(document: dict[str, object], before: bytes) -> None:
     until root removes the protected staging name after durable publication.
     """
     _check_directory(_ROUTE, uid=991, gid=991, mode=0o700)
+    _require_same_certificate_filesystem()
     fd = os.open(_ROUTE, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -449,6 +498,8 @@ def _apply(document: dict[str, object], before: bytes) -> None:
                         or (opened_oat.st_dev, opened_oat.st_ino) !=
                         (named_oat.st_dev, named_oat.st_ino)
                     ):
+                        _fail()
+                    if os.fstat(oat_fd).st_dev != os.fstat(evidence).st_dev:
                         _fail()
                     _publish_root_protected_certificate(
                         oat_fd, evidence, canonical_bytes(document),
