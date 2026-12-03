@@ -57,3 +57,7 @@ predicate or repeat a failed privileged source stage.
 
 Previous target 17972bff312a3df7c6e5e4f3d83b239b9b11aba1 is superseded. The updated reviewed source is fcd56406e350b9b20ba107f357d18c0dfb7e6985.
 The root operator now binds manifest dded55ab8a8773c74ba5ac909628cf266849b1e09c66bcc9ee6c75710494d645 at .delivery/m05-pr316-source-stage-fcd564-20261124/manifest.json. The 76-file baseline and two replacement SHA256 values have not changed. Earlier recorded positive root attestation does not apply to this new target.
+
+## Current verified source candidate - 4 December 2026
+
+Earlier target fcd56406 is superseded. Current staged source is de66cb459eaeb801e52e8346643dacb98b9d61dc with exact 76-file manifest SHA256 b08bfb4d8d2c4217e4c5be252ee0a4b9ea14aade8a4ede01999171637341955c. Replacement analytics_route_journal.py SHA256 e7c2e79cda8b58b7958482872d31597cc477dad79960bd87e88f6e61493b4e6a. This is source-only. The original root provenance acceptance is not valid for updated code; repeat read-only native root verification after independent review.

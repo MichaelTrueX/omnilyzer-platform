@@ -3,7 +3,7 @@
 
 Purpose: Stage precisely one new immutable 76-file Task014 Analytics DEV source
          generation from an independently reviewed installed root baseline.
-Related: PR316 HEAD fcd56406e350b9b20ba107f357d18c0dfb7e6985,
+Related: PR316 HEAD de66cb459eaeb801e52e8346643dacb98b9d61dc,
          existing analytics_isolated_source_install.py root importer,
          .m05-ordinary-dev-review-handoff-330f-20261121/manifest.json,
          .m05-ordinary-dev-cutover-330f-20261121.py.
@@ -21,15 +21,15 @@ import sys
 
 # Section 1: exact audited source targets and pinned user-owned review bytes.
 BASE = "330f3255f0067b9ddbe30d50466830bd71a55a11"
-COMMIT = "fcd56406e350b9b20ba107f357d18c0dfb7e6985"
+COMMIT = "de66cb459eaeb801e52e8346643dacb98b9d61dc"
 PARENT = Path("/opt/omnilyzer/deployment")
 ROOT = PARENT / ("analytics-app-release-" + BASE)
 DEST = PARENT / ("analytics-app-release-" + COMMIT)
 OPERATOR = Path("/usr/local/libexec/omnilyzer-m05-ordinary-source-stage-cfc.py")
 SCRATCH = PARENT / ".m05-ordinary-reviewed-source-f4a69fc9a3afa361255365ed6d19419bcb58c1c8"
-HANDOFF = Path("/home/omnigpt/repos/omnilyzer-platform/.delivery/m05-pr316-source-stage-fcd564-20261124")
+HANDOFF = Path("/home/omnigpt/repos/omnilyzer-platform/.delivery/m05-pr316-source-stage-de66-20261204")
 MANIFEST = HANDOFF / "manifest.json"
-MANIFEST_SHA = "dded55ab8a8773c74ba5ac909628cf266849b1e09c66bcc9ee6c75710494d645"
+MANIFEST_SHA = "b08bfb4d8d2c4217e4c5be252ee0a4b9ea14aade8a4ede01999171637341955c"
 # Owner-root verified after the broker SHA rebinding; this root-installed
 # importer must remain bit-for-bit identical, not merely root-owned.
 INSTALLER_SHA = "cc7dfd7fb022a01772bb2f18fd1705f6e4f15e706903e4b47c8833b7d7f9ac5b"
@@ -38,7 +38,7 @@ REPLACEMENTS_SHA = {
     "deployment/analytics_executor.py":
         "34de557ca2d5e63adb6cc5c18c827dd5f266040e699525670d21c9667b84f5ff",
     "deployment/analytics_route_journal.py":
-        "b4029a2a1f152ac7848ff2b9e73e9fb8a6ce40101b58cb301d57fb82730171cc",
+        "e7c2e79cda8b58b7958482872d31597cc477dad79960bd87e88f6e61493b4e6a",
 }
 ERROR = "M05_ORDINARY_CFC_SOURCE_STAGE_HOLD"
 

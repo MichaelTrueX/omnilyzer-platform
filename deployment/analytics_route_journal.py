@@ -24,6 +24,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 from typing import Any
 import base64
+import ctypes
 import fcntl
 import hashlib
 import ipaddress
@@ -243,6 +244,43 @@ def _retirement_record(raw: object) -> dict[str, object]:
     if len(canonical_bytes(record)) > _MAX_BYTES:
         _reject()
     return record
+
+
+# Section: one Linux-supported exclusive rename, never an overwrite.
+def _rename_completed_receipt_exclusive(
+    directory_fd: int, pending: str, final_name: str,
+) -> None:
+    """Atomically publish one fsynced receipt with RENAME_NOREPLACE.
+
+    Linux renameat2(RENAME_NOREPLACE=1) removes the intermediate two-link
+    state that would otherwise leave a valid completion permanently in HOLD
+    after a crash. No fallback to replace-capable os.rename is permitted.
+    """
+    if (type(directory_fd) is not int or directory_fd < 0
+            or type(pending) is not str or type(final_name) is not str
+            or '/' in pending or '/' in final_name
+            or not pending.startswith('.completion-')
+            or not pending.endswith('.pending')
+            or not final_name.startswith('completion-')
+            or not final_name.endswith('.json')):
+        _reject()
+    try:
+        libc = ctypes.CDLL(None, use_errno=True)
+        rename = libc.renameat2
+        rename.argtypes = [
+            ctypes.c_int, ctypes.c_char_p, ctypes.c_int,
+            ctypes.c_char_p, ctypes.c_uint,
+        ]
+        rename.restype = ctypes.c_int
+        if rename(
+            directory_fd, pending.encode('ascii'),
+            directory_fd, final_name.encode('ascii'), 1,
+        ) != 0:
+            _reject()
+    except _CONTROL:
+        raise
+    except Exception:
+        _reject()
 
 
 # Section 3: exact directory/file identities and atomic file publication.
@@ -613,14 +651,10 @@ class AnalyticsRouteJournal:
                         os.fsync(fd)
                     finally:
                         os.close(fd)
-                    # Hardlink is an exclusive publish: the final name cannot
-                    # be replaced; nlink=2 makes it unreadable until unlink.
-                    # A crash before unlink is fail-closed and recoverable only
-                    # under the existing strict journal controls.
-                    os.link(pending, name, src_dir_fd=proofs,
-                            dst_dir_fd=proofs, follow_symlinks=False)
-                    os.fsync(proofs)
-                    os.unlink(pending, dir_fd=proofs)
+                    # A single atomic NOREPLACE rename publishes only
+                    # after the payload is durable. A power loss cannot
+                    # expose a two-link final receipt with no safe retry.
+                    _rename_completed_receipt_exclusive(proofs, pending, name)
                     os.fsync(proofs)
                     os.fsync(directory)
                 finally:
