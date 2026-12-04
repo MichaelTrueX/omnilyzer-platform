@@ -364,3 +364,51 @@ Keycloak/browser acceptance of the intended persistent DEV target.
 
 The existing server-held token/session architecture and ADR0003 remain
 unchanged. This is not permission to change production credential storage.
+
+
+## Post117 private provider preparation - source-only HOLD (4 December 2026)
+
+Migration117 is installed exactly once. S03 PR389 comment7402339968,
+HEAD f64e4201660a205cdd159ef56a38c6730df2932f, records actual disposable
+post117 schema restore and 8/8 grouped socket and recovery controls.
+Do not replay 108/116/117. The persistent target has not received
+administrator credentials, socket transport or synthetic bindings.
+
+The bounded private Keycloak preparation candidate is
+services/identity/ops/school_admin_private_provider.py, with
+tests/test_school_admin_private_provider.py. Its scope is the existing
+private DEV provider and volume, one new disabled confidential
+PKCE-S256 client and three disabled synthetic accounts (author,
+reviewer, unbound). There are no new real user accounts, privileges,
+public routes or S03 data writes. Disabled accounts are not verified
+OIDC subjects and must not be bound to S03 before ordinary signed
+provider login verification.
+
+Initial seven focused tests and nine unchanged provider tests passed.
+The attempted actual disposable Keycloak test was rejected by the
+execution safety control before running. No test container was started.
+The rejection must not be circumvented or retried through another
+execution mechanism. Separate non-authoring Codex source review of
+initial operator SHA256 361456cf6b0d53a0692e93719056bd2eaaa96204eb9446e83d867518f02786a6
+returned SOURCE REVIEW HOLD: project pin, actual volume/network binding,
+realm import/preservation, inherited application roles, and exact
+startup input binding. It also identified unverified Keycloak client
+scope and password metadata API assumptions.
+
+Author source corrections explicitly pin Compose project, remove realm
+import/mount from the candidate startup, bind startup snapshots to
+the approved plan, verify actual mounted volume/network, compare
+preexisting client and user inventory, check effective roles for all
+clients and password credential metadata. The corrected nine focused
+tests and nine existing provider tests passed. They are offline unit
+tests, not actual Keycloak API or live-provider proof.
+
+**Live apply is hard-disabled with LIVE_QUALIFICATION_REQUIRED even
+for an exact owner SHA.** No independent approval of the corrected
+source, real Keycloak qualification or authority to enable it is
+claimed. No generated live credentials, service, provider objects,
+actual subjects, S03 binding or PROD changes. The previously reviewed
+BFF implementation remains unchanged. The provider candidate is
+retained in the existing draft PR as source development only. Obtain
+legitimate actual provider qualification and separate review before
+any activation authorization; do not bypass the denied execution.
