@@ -147,10 +147,22 @@ def _active(request):
 
 def _revoke_existing(request):
     """Revoke admin capability and the previously admitted S03 cookie."""
-    school_admin.revoke_current(request)
     old_digest = request.session.get("s03_digest")
+    failure = None
+    try:
+        school_admin.revoke_current(request)
+    except (issuer.AdmissionError, DatabaseError, UpdateError) as exc:
+        failure = exc
+    # The two independent database revocations must both be attempted,
+    # including when the admin marker save or remote revocation failed.
     if old_digest:
-        issuer.revoke(old_digest)
+        try:
+            issuer.revoke(old_digest)
+        except issuer.AdmissionError as exc:
+            if failure is None:
+                failure = exc
+    if failure is not None:
+        raise failure
 
 
 def _persist_issued_session(request, digest):

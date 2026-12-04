@@ -14,6 +14,7 @@ import hashlib
 import hmac
 from importlib import import_module
 import json
+import logging
 import re
 import secrets
 import time
@@ -22,6 +23,7 @@ import uuid
 from cryptography.fernet import Fernet, InvalidToken
 from django.conf import settings
 from django.db import DatabaseError, transaction
+from django.contrib.sessions.backends.base import UpdateError
 from django.contrib.sessions.exceptions import SessionInterrupted
 from django.contrib.sessions.middleware import SessionMiddleware
 from django.middleware.csrf import CsrfViewMiddleware
@@ -31,6 +33,7 @@ import psycopg
 from . import issuer
 
 # Section: Fixed purpose-specific capabilities and bounded request syntax.
+_LOG = logging.getLogger(__name__)
 SESSION_KEY = "school_admin"
 ADMIN_ROLE = "sumlaude_curriculum_admin_api"
 MAX_BODY = 262144
@@ -243,7 +246,7 @@ def identity_session_lock(view):
                 return response
         except AdminDenied:
             return JsonResponse({"error": "school administration unavailable"}, status=403)
-        except (AdminUnavailable, DatabaseError, SessionInterrupted):
+        except (AdminUnavailable, DatabaseError, SessionInterrupted, UpdateError):
             # A final middleware save can fail after activation. Its Django
             # transaction has rolled back; revoke the server-only capability
             # too, without exposing secrets or claiming successful logout.
@@ -285,8 +288,10 @@ def _database():
         raise AdminUnavailable("dedicated database configuration required")
     forbidden = ["sumlaude_app", "shs_app", "sumlaude_identity_issuer",
                  "sumlaude_identity_lookup_owner", "sumlaude_scope_owner"]
+    phase = "connect"
     try:
         with psycopg.connect(dsn, connect_timeout=5) as connection:
+            phase = "setup"
             connection.execute("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
             connection.execute("SET LOCAL search_path=pg_catalog,pg_temp")
             connection.execute("SET LOCAL lock_timeout='2s'")
@@ -300,10 +305,16 @@ def _database():
                 raise AdminUnavailable("database capability denied")
             # S03's own definer additionally checks exact login membership,
             # schema/TEMP privileges and actual scope on every entrypoint.
+            phase = "operation_or_commit"
             yield connection
-    except psycopg.Error as exc:
+    except (psycopg.Error, OSError) as exc:
+        # Log only the bounded phase and SQLSTATE; no original exception,
+        # traceback, driver diagnostic, statement, connection string or values.
+        state = getattr(exc, "sqlstate", None)
+        state = state if isinstance(state, str) and re.fullmatch(r"[A-Z0-9]{5}", state) else "none"
+        _LOG.warning("school_admin_db_failure phase=%s sqlstate=%s", phase, state)
         # Do not expose connection data, identity, SQL proof or driver errors.
-        if exc.sqlstate in ("42501", "P0001", "P0002", "P0003"):
+        if state in ("42501", "P0001", "P0002", "P0003"):
             raise AdminDenied("administrator authority denied") from None
         raise AdminUnavailable("administrator transaction unavailable") from None
 
@@ -375,7 +386,16 @@ def revoke_current(request):
     # the old capability usable after the product database becomes reachable.
     # Explicit persistence also preserves the marker on an error response.
     request.session[SESSION_KEY] = {**context, "blocked": True}
-    request.session.save()
+    try:
+        request.session.save()
+    except (DatabaseError, UpdateError):
+        # A broken identity DB cannot guarantee the local marker survived.
+        # Still try the independent remote revocation before failing closed.
+        try:
+            revoke(context)
+        except AdminError:
+            pass
+        raise
     revoke(context)
     request.session.pop(SESSION_KEY, None)
 

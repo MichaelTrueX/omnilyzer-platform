@@ -24,6 +24,8 @@ import json
 import os
 from pathlib import Path
 import secrets
+import shutil
+import signal
 import socket
 import stat
 import subprocess
@@ -98,21 +100,33 @@ def checked_sources(root):
 
 @contextmanager
 def cluster(pg_bin):
-    """Create a fresh private Unix-socket PG16 cluster and always stop/remove it."""
+    """Track the exact private postmaster, verify its socket and cleanly stop it."""
     if os.getuid() == 0 or socket.gethostname().split(".")[0] != "omnilyzerdev":
         raise RuntimeError("Only unprivileged authorized omnilyzerdev source QA is allowed")
-    if "16.15" not in command([str(pg_bin / "postgres"), "--version"]):
+    # Never allow inherited libpq settings to redirect disposable test writes.
+    for key in tuple(os.environ):
+        if key.startswith("PG"):
+            del os.environ[key]
+    version = command([str(pg_bin / "postgres"), "--version"]).split()
+    if version[:3] != ["postgres", "(PostgreSQL)", "16.15"]:
         raise RuntimeError("The reviewed PostgreSQL 16.15 runtime is required")
     scratch = REPO / ".qa"
     scratch.mkdir(mode=0o700, exist_ok=True)
     if scratch.is_symlink() or scratch.stat().st_uid != os.getuid():
         raise RuntimeError("Private owned scratch directory required")
     os.chmod(scratch, 0o700)
-    with tempfile.TemporaryDirectory(prefix="apg_", dir=scratch) as name:
-        root = Path(name)
-        data, sock = root / "data", root / "sock"
+    root = Path(tempfile.mkdtemp(prefix="apg_", dir=scratch))
+    data, sock = root / "data", root / "sock"
+    process = None
+    ready = False
+    cleanup = False
+    try:
         sock.mkdir(mode=0o700)
-        if len(str(sock)) + 16 >= 108:
+        # PostgreSQL config quoting and socket-directory list syntax differ;
+        # accept only the existing simple local path alphabet before initdb.
+        if not all(char.isascii() and (char.isalnum() or char in "/._-") for char in str(sock)):
+            raise RuntimeError("Unsupported character in disposable socket path")
+        if len(str(sock).encode()) + 16 >= 108:
             raise RuntimeError("Unix socket path is too long")
         port = 50000 + secrets.randbelow(10000)
         command([str(pg_bin / "initdb"), "-D", str(data), "-U", "postgres",
@@ -121,26 +135,56 @@ def cluster(pg_bin):
             stream.write("\nlisten_addresses=''\nunix_socket_permissions=0700\n"
                          f"unix_socket_directories='{sock}'\nport={port}\n"
                          "max_connections=30\nshared_buffers='16MB'\nlog_min_messages=warning\n")
-        started = False
+        # Retain the launched process even if readiness never succeeds.
+        with (root / "server.log").open("wb") as log:
+            process = subprocess.Popen([str(pg_bin / "postgres"), "-D", str(data)],
+                                       stdout=log, stderr=subprocess.STDOUT)
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            if process.poll() is not None:
+                raise RuntimeError("Disposable postmaster exited during startup")
+            probe = subprocess.run([str(pg_bin / "pg_isready"), "-h", str(sock),
+                                    "-p", str(port), "-U", "postgres", "-d", "postgres", "-t", "1"],
+                                   capture_output=True, timeout=3)
+            if probe.returncode == 0:
+                ready = True
+                break
+            time.sleep(0.1)
+        if not ready:
+            raise RuntimeError("Disposable PostgreSQL readiness timeout")
+        runtime = Runtime(root, pg_bin, sock, port)
+        with psycopg.connect(runtime.dsn("postgres", "postgres"), autocommit=True) as db:
+            if db.execute("SELECT inet_server_addr() IS NULL, current_setting('data_directory'), "
+                          "current_setting('port'), current_setting('listen_addresses')").fetchone() != (
+                              True, str(data), str(port), ""):
+                raise RuntimeError("Unexpected disposable database transport or identity")
+            db.execute("CREATE DATABASE sumlaude_learning")
+            db.execute("CREATE DATABASE m01_identity")
+        print("POSTGRES", "16.15", "socket-only", "uid=" + str(os.getuid()), flush=True)
+        yield runtime
+        cleanup = True
+    finally:
         try:
-            command([str(pg_bin / "pg_ctl"), "-D", str(data), "-l", str(root / "server.log"),
-                     "-w", "start"])
-            started = True
-            runtime = Runtime(root, pg_bin, sock, port)
-            with psycopg.connect(runtime.dsn("postgres", "postgres"), autocommit=True) as db:
-                assert db.execute("SHOW listen_addresses").fetchone() == ("",)
-                db.execute("CREATE DATABASE sumlaude_learning")
-                db.execute("CREATE DATABASE m01_identity")
-            print("POSTGRES", "16.15", "socket-only", "uid=" + str(os.getuid()), flush=True)
-            yield runtime
-        finally:
-            # Closing Django connections releases session locks before cluster cleanup.
             if "django.db" in sys.modules:
                 from django.db import connections
                 connections.close_all()
-            if started:
-                command([str(pg_bin / "pg_ctl"), "-D", str(data), "-m", "fast", "-w", "stop"])
-            print("DISPOSABLE_CLUSTER_STOPPED", flush=True)
+        finally:
+            if process is not None:
+                try:
+                    if process.poll() is None:
+                        process.send_signal(signal.SIGINT)
+                        process.wait(timeout=15)
+                    if process.returncode != 0:
+                        raise RuntimeError("Disposable postmaster stopped abnormally")
+                    print("DISPOSABLE_CLUSTER_STOPPED", flush=True)
+                except (OSError, RuntimeError, subprocess.TimeoutExpired):
+                    # Retain diagnostics and never delete a possibly live cluster.
+                    print("DISPOSABLE_CLUSTER_DIAGNOSTICS_RETAINED", root, flush=True)
+                    raise
+            if cleanup or process is None:
+                shutil.rmtree(root)
+            else:
+                print("DISPOSABLE_CLUSTER_DIAGNOSTICS_RETAINED", root, flush=True)
 
 
 class Runtime:
@@ -326,6 +370,15 @@ class SchoolAdminPostgresTests(unittest.TestCase):
         """, (operation_id.replace("-", ""),))
         return rows[0]
 
+    def scope_effect_counts(self):
+        """Count all scoped overlays and independent audit rows, including orphans."""
+        return self.runtime.sql("""
+            SELECT (SELECT count(*) FROM public.sumlaude_school_curriculum_overlays
+                    WHERE organization_id=%s AND program_id=%s),
+                   (SELECT count(*) FROM public.valoria_administration_audit
+                    WHERE organization_id=%s AND action='curriculum.overlay.draft')
+        """, (ORG, PROGRAM, ORG))[0]
+
     def test_all_five_operations_without_learner_admission(self):
         """A full opaque subject authorizes through actual school membership alone."""
         self.assertEqual(self.runtime.sql("SELECT count(*) FROM valoria_program_enrollments "
@@ -473,9 +526,11 @@ class SchoolAdminPostgresTests(unittest.TestCase):
     def test_wrong_attestation_and_failed_response_roll_back(self):
         """Real SQL rejects a false key; response validation failure rolls back receipt and effect."""
         request = self.create_request()
+        before = self.scope_effect_counts()
         with override_settings(SCHOOL_ADMIN_ATTESTATION_KEY=secrets.token_bytes(32)):
             self.assert_denied(lambda: self.run_action(request))
         self.assertEqual(self.effect_counts(request["operationId"]), (0, 0, 0))
+        self.assertEqual(self.scope_effect_counts(), before)
         original_uuid = admin._uuid
         inputs = {ORG, PROGRAM, EDITION, request["operationId"]}
         def reject_created_identifier(value):
@@ -486,6 +541,7 @@ class SchoolAdminPostgresTests(unittest.TestCase):
         with mock.patch.object(admin, "_uuid", side_effect=reject_created_identifier):
             self.assert_denied(lambda: self.run_action(request))
         self.assertEqual(self.effect_counts(request["operationId"]), (0, 0, 0))
+        self.assertEqual(self.scope_effect_counts(), before)
         self.run_action(request)
         self.assertEqual(self.effect_counts(request["operationId"]), (1, 1, 1))
 
@@ -553,68 +609,87 @@ class SchoolAdminPostgresTests(unittest.TestCase):
                             db.execute(revoke_sql, params(context, actor, member))
                     except BaseException as exc:
                         revoker_result["error"] = exc
-                with mock.patch.object(admin, "_operation", side_effect=pause_after_validation):
-                    worker = threading.Thread(target=operation)
-                    worker.start()
-                    self.assertTrue(paused.wait(3))
-                    pid = self.runtime.sql("SELECT pid FROM pg_stat_activity "
-                                           "WHERE application_name='m01_qa_m01_admin_operations' "
-                                           "AND state='idle in transaction'")[0][0]
-                    revoking = threading.Thread(target=revoker)
-                    revoking.start()
-                    try:
-                        self.assertTrue(revoker_ready.wait(3))
-                        self.wait_blocked(revoker_result["pid"], pid)
-                    finally:
-                        release.set()
-                        worker.join(5)
-                        revoking.join(5)
+                worker = threading.Thread(target=operation)
+                revoking = None
                 try:
-                    self.assertFalse(worker.is_alive() or revoking.is_alive())
+                    with mock.patch.object(admin, "_operation", side_effect=pause_after_validation):
+                        worker.start()
+                        try:
+                            self.assertTrue(paused.wait(3))
+                            pid = self.runtime.sql("SELECT pid FROM pg_stat_activity "
+                                                   "WHERE application_name='m01_qa_m01_admin_operations' "
+                                                   "AND state='idle in transaction'")[0][0]
+                            revoking = threading.Thread(target=revoker)
+                            revoking.start()
+                            self.assertTrue(revoker_ready.wait(3))
+                            self.wait_blocked(revoker_result["pid"], pid)
+                        finally:
+                            release.set()
+                            worker.join(15)
+                            if revoking is not None:
+                                revoking.join(15)
+                            self.assertFalse(worker.is_alive() or
+                                             (revoking is not None and revoking.is_alive()))
                     self.assertNotIn("error", operation_result, operation_result)
                     self.assertNotIn("error", revoker_result, revoker_result)
                     self.assert_denied(lambda: admin.execute(principal, context, ORG,
                                                              PROGRAM, ORIGIN, request))
                     self.assertEqual(self.effect_counts(request["operationId"]), (1, 1, 1))
                 finally:
-                    if restore:
+                    # Restore even when pause/wait assertions fail, only after
+                    # workers have stopped. Do not write concurrently with a
+                    # still-running revoker.
+                    if restore and not worker.is_alive() and (revoking is None or not revoking.is_alive()):
                         self.runtime.sql(restore)
 
     def test_expiry_during_advisory_wait_rolls_back_real_create(self):
-        """Post-operation resolver rejects elapsed expiry after the business wrapper waited."""
-        # Start early in a second so expiry is observable while staying below the 2s lock timeout.
-        while not 0.1 < time.time() % 1 < 0.25:
-            time.sleep(0.02)
-        context = admin.issue(self.principal, ORG, PROGRAM, ORIGIN, int(time.time()) + 1)
+        """Observe a real advisory wait, then expire the capability before release."""
         request, outcome = self.create_request(), {}
+        before = self.scope_effect_counts()
+        worker = None
+        # Extend only this test's adapter lock timeout, not production policy.
+        # No database operation or expiry check is mocked.
+        original_database = admin._database
+        @contextmanager
+        def database_with_test_timeout():
+            """Allow a bounded scheduling margin for the observed expiry race."""
+            with original_database() as connection:
+                connection.execute("SET LOCAL lock_timeout='6s'")
+                yield connection
         def operation():
-            """Run the unmodified real adapter while an existing programme lock is held."""
+            """Run the real gateway with a short-lived session."""
             try:
                 outcome["value"] = self.run_action(request, context=context)
             except BaseException as exc:
                 outcome["error"] = exc
-        with psycopg.connect(self.runtime.dsn()) as blocker:
-            blocker.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,615))", (PROGRAM,))
-            worker = threading.Thread(target=operation)
-            worker.start()
-            end = time.monotonic() + 1
-            pid = None
-            while time.monotonic() < end:
-                rows = self.runtime.sql("SELECT pid FROM pg_stat_activity "
-                    "WHERE application_name='m01_qa_m01_admin_operations' AND wait_event='advisory'")
-                if rows:
-                    pid = rows[0][0]
-                    break
-                time.sleep(0.01)
-            self.assertIsNotNone(pid, outcome)
-            self.wait_blocked(pid, blocker.info.backend_pid, timeout=0.3)
-            self.assertLess(time.time(), context["expires_at"])
-            while time.time() < context["expires_at"] + 0.04:
-                time.sleep(0.01)
-        worker.join(4)
-        self.assertFalse(worker.is_alive())
+        with mock.patch.object(admin, "_database", side_effect=database_with_test_timeout):
+            try:
+                with psycopg.connect(self.runtime.dsn()) as blocker:
+                    blocker.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,615))", (PROGRAM,))
+                    context = admin.issue(self.principal, ORG, PROGRAM, ORIGIN, int(time.time()) + 4)
+                    worker = threading.Thread(target=operation)
+                    worker.start()
+                    end = time.monotonic() + 2
+                    pid = None
+                    while time.monotonic() < end:
+                        rows = self.runtime.sql("SELECT pid FROM pg_stat_activity "
+                            "WHERE application_name='m01_qa_m01_admin_operations' AND wait_event='advisory'")
+                        if rows:
+                            pid = rows[0][0]
+                            break
+                        time.sleep(0.01)
+                    self.assertIsNotNone(pid, outcome)
+                    self.wait_blocked(pid, blocker.info.backend_pid, timeout=0.5)
+                    self.assertLess(time.time(), context["expires_at"])
+                    while time.time() < context["expires_at"] + 0.05:
+                        time.sleep(0.01)
+            finally:
+                if worker is not None:
+                    worker.join(15)
+                    self.assertFalse(worker.is_alive())
         self.assertIsInstance(outcome.get("error"), admin.AdminDenied, outcome)
         self.assertEqual(self.effect_counts(request["operationId"]), (0, 0, 0))
+        self.assertEqual(self.scope_effect_counts(), before)
 
     def request_with_session(self):
         """Create a genuine signed PostgreSQL Django session, without a learner cookie."""
@@ -904,8 +979,11 @@ class SchoolAdminPostgresTests(unittest.TestCase):
         before = self.runtime.sql("SELECT count(*) FROM sumlaude_private.school_admin_sessions "
                                   "WHERE identity_id IN (SELECT id FROM sumlaude_private.school_admin_identity_links WHERE actor=%s)", (self.actor,))[0][0]
         self.runtime.sql("""
+            CREATE SEQUENCE public.m01_commit_trigger_observed;
+            GRANT USAGE,SELECT ON SEQUENCE public.m01_commit_trigger_observed TO m01_identity_runtime;
             CREATE FUNCTION public.m01_reject_session_commit() RETURNS trigger
             LANGUAGE plpgsql AS $$ BEGIN
+              PERFORM nextval('public.m01_commit_trigger_observed');
               RAISE EXCEPTION 'SYNTHETIC_DEFERRED_SESSION_COMMIT_FAILURE';
             END $$;
             CREATE CONSTRAINT TRIGGER m01_reject_session_commit
@@ -917,6 +995,9 @@ class SchoolAdminPostgresTests(unittest.TestCase):
             with self.provider_only():
                 response = school_admin_views.activate(request)
             self.assertEqual(response.status_code, 503)
+            self.assertEqual(self.runtime.sql(
+                "SELECT is_called FROM public.m01_commit_trigger_observed",
+                database="m01_identity"), [(True,)])
             self.assertNotIn(settings.SESSION_COOKIE_NAME, response.cookies)
             self.assertTrue(SessionStore().exists(old_key))
             counts = self.runtime.sql("SELECT count(*),count(*) FILTER(WHERE revoked_at IS NULL) "
@@ -926,7 +1007,8 @@ class SchoolAdminPostgresTests(unittest.TestCase):
             self.assertEqual(counts, (before + 1, 0))
         finally:
             self.runtime.sql("DROP TRIGGER m01_reject_session_commit ON public.django_session;"
-                             "DROP FUNCTION public.m01_reject_session_commit();", database="m01_identity")
+                             "DROP FUNCTION public.m01_reject_session_commit();"
+                             "DROP SEQUENCE public.m01_commit_trigger_observed;", database="m01_identity")
 
 
 # Section: Explicit CLI, source verification, focused unittest run and cleanup.

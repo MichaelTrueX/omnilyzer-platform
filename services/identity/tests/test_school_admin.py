@@ -32,6 +32,7 @@ import django
 django.setup()
 from django.conf import settings
 from django.contrib.sessions.backends.cache import SessionStore
+from django.contrib.sessions.backends.base import UpdateError
 from django.db import DatabaseError
 from django.test import Client, SimpleTestCase, override_settings
 from identity_bff import issuer, oidc, school_admin
@@ -271,6 +272,39 @@ class SchoolAdminBrowserTests(SimpleTestCase):
         self.mocks[9].side_effect = None
         self.assertEqual(self._post("/auth/logout", {}, self._csrf()).status_code, 200)
 
+    def test_admin_failure_still_attempts_learner_revocation(self):
+        """Failure of either independent capability must not skip the other."""
+        token = self._activate()
+        session = self.client.session
+        session.update({"s03_digest": "d" * 64, "age_choice": "adult"})
+        session.save()
+        self.mocks[3].side_effect = oidc.IdentityError("invalid grant")
+        self.mocks[9].side_effect = school_admin.AdminUnavailable("unreachable")
+        response = self._post("/auth/refresh", {}, token)
+        self.assertEqual(response.status_code, 503)
+        self.mocks[6].assert_called_once_with("d" * 64)
+        self.assertTrue(self.client.session[school_admin.SESSION_KEY]["blocked"])
+        self.assertEqual(self._post(ROUTE, {"action": "status"}, self._csrf()).status_code, 403)
+
+    def test_explicit_marker_update_error_returns_controlled_503(self):
+        """Deleted-session save errors do not escape as 500 or skip learner revoke."""
+        token = self._activate()
+        session = self.client.session
+        session.update({"s03_digest": "d" * 64, "age_choice": "adult"})
+        session.save()
+        original = SessionStore.save
+        def fail_blocked(store, *args, **kwargs):
+            """Inject the explicit marker persistence failure only."""
+            if store.get(school_admin.SESSION_KEY, {}).get("blocked"):
+                raise UpdateError("synthetic stale session")
+            return original(store, *args, **kwargs)
+        with mock.patch.object(SessionStore, "save", fail_blocked):
+            response = self._post("/auth/logout", {}, token)
+        self.assertEqual(response.status_code, 503)
+        self.mocks[6].assert_called_once_with("d" * 64)
+        self.assertNotIn("synthetic stale session", response.content.decode())
+        self.mocks[9].assert_called_once_with(self.state)
+
     def test_logout_revokes_admin_before_clearing_browser_session(self):
         """A confirmed logout revokes its product capability before local cleanup."""
         token = self._activate()
@@ -332,6 +366,19 @@ class SchoolAdminBrowserTests(SimpleTestCase):
 
 class SchoolAdminContractTests(unittest.TestCase):
     """Validate malformed requests and the existing SQL110 attestation contract."""
+
+    def test_database_failure_log_contains_only_phase_and_sqlstate(self):
+        """Log a sanitized failure without returning original driver diagnostics."""
+        import psycopg
+        with override_settings(SCHOOL_ADMIN_DSN="postgresql://unreachable"), \
+                mock.patch.object(school_admin.psycopg, "connect",
+                                  side_effect=psycopg.OperationalError("private driver text")), \
+                self.assertLogs(school_admin.__name__, level="WARNING") as logs:
+            with self.assertRaises(school_admin.AdminUnavailable):
+                with school_admin._database():
+                    self.fail("unreachable")
+        self.assertIn("phase=connect sqlstate=none", logs.output[0])
+        self.assertNotIn("private driver text", "\n".join(logs.output))
 
     def test_malformed_actions_and_boolean_positions_are_not_coerced(self):
         """Malformed containers cannot raise uncaught errors or become valid actions."""
