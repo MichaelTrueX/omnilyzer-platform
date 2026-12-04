@@ -299,18 +299,68 @@ material scope decision beyond the previous schema-only authorization.
 No actual credential, key, binding, route, flag, socket mount, service,
 container or PROD was changed by the read-only preflight.
 
+## Corrected second review and isolated DEV BFF configuration
+
+CodeRabbit's incremental review of 4142907c8dcbea559d2ef5064c551c88f3d0cb19
+resolved the original 12 threads and raised five additional minor findings.
+The local correction records only sanitized identity-session failure category
+and SQLSTATE, preserves private database logs on a failed suite, tracks
+successful revoker startup before join, refuses the next race case unless
+both workers stopped and shared scope was restored, and uses a bounded
+test-only pause/idle budget consistent with the lock observer's deadline.
+Production transaction deadlines are unchanged.
+
+The same PR now contains the explicit config.school_admin_dev_settings
+entrypoint and config.school_admin_dev_urls route set. The DEV settings
+require nonroot truexdevelopment, a separate explicit DEV approval flag,
+exact product origin https://school-admin-dev.localhost:18444 and exact
+existing DEV issuer
+https://truexdevelopment.tail52e570.ts.net/realms/omnilyzer-dev,
+client sumlaude-school-admin-dev. The private callback is /auth/callback;
+successful login redirects to /school-admin/. The private host and port
+are exact, not an arbitrary alternate-host allowlist.
+
+The separate host-only Secure HttpOnly session cookie and existing
+session-bound CSRF are retained. Production settings do not accept the
+private origin; the normal production school-admin issuer pin is unchanged.
+The private URL set excludes all learner issuance, guardian, formative,
+and generic Native routes. The learner DSN is a disabled placeholder.
+The DEV identity session DB and login must be m01_school_admin_dev_identity
+on loopback; the S03 capability login must be sumlaude_school_admin_dev_bff
+on the proposed /run/sumlaude-school-admin-dev Unix socket only. Inherited
+PG environment options are rejected. These exact connection identifiers
+are a proposed deployment contract, not evidence of provisioned credentials.
+
+Final source QA, after both the five review remedies and the isolated
+settings change: 134/134 focused regressions including the four dedicated
+configuration/browser tests, 17/17 real PostgreSQL16.15 integration tests,
+clean disposable shutdown. Final regression log SHA256
+77625e1cf00905169f84da96059b987ff89db98509332d0496490a2a24ac6526;
+final PG16 log SHA256
+50984ec258fe0977e00ab02785a856de5b585cbd751345361de5a512e7688903.
+The four configuration tests exercise actual middleware and route
+resolution with mocked OIDC and DB boundaries. The real PG tests use
+synthetic records and exact reviewed SQL; neither establishes real
+Keycloak/browser acceptance of the intended persistent DEV target.
+
 ## Remaining delivery conditions
 
-- Obtain external review of the corrected exact M01 source; retain the
-  existing narrow independent security/DBA review, not self-approval.
-- Finalize the concrete private DEV configuration and reviewed one-time
-  provisioning/transport operator with S03 DBA/QA. Obtain explicit approval
-  for this exact DEV-only packet. The existing schema install is complete.
-- M01 and S01 verify the actual private signed-provider user journey with
-  the separately provisioned synthetic administrator and release through
-  the existing protected process. No actual browser-preview URL is claimed
-  yet. PROD promotion requires separate explicit owner approval.
+- Review the exact corrected source without self-approval. The prior
+  schema-only 108/116 install remains accepted and must not be replayed.
+- S03 DBA/QA must approve and deliver the exact socket-only target
+  configuration, restricted login, synthetic bindings and key-custody
+  operation already requested in PR389. The proposed private DEV settings
+  now define exact application connection identifiers. No source-review
+  result, provisioning authority or changed container is implied.
+- On truexdevelopment, the existing DEV Keycloak custody is present but
+  its listener is absent; the inspected host Python environment lacks
+  Django, Authlib, psycopg and Gunicorn. Stage the pinned existing runtime
+  without credentials, use the reviewed private provider/client and TLS
+  setup, and activate only after the exact operation is approved.
+- M01 and S01 verify the actual signed-provider browser journey, all five
+  curriculum actions and cross-school/revocation/logout negatives. No
+  reachable browser preview is claimed yet. PROD promotion requires
+  separate explicit owner authorization.
 
-The general localStorage preference conflicts with accepted ADR0003.
-Preserve existing token/session storage and cookie architecture. This is
-not an authorization to change the production authentication architecture.
+The existing server-held token/session architecture and ADR0003 remain
+unchanged. This is not permission to change production credential storage.

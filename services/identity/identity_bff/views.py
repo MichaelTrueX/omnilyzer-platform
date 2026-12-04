@@ -42,6 +42,10 @@ def _exact_origin(request):
     if not request.is_secure():
         return None
     host = request.get_host()
+    # An exact host+port is required for the isolated private DEV module.
+    # Production's existing fixed host comparisons are unchanged.
+    if getattr(settings, "SCHOOL_ADMIN_PRIVATE_DEV", False):
+        return settings.PRODUCT_ORIGIN if host == "school-admin-dev.localhost:18444" else None
     if host == "app.sumlaude.com":
         return settings.PRODUCT_ORIGIN
     if settings.CANONICAL_AUTH_ENABLED and host == "sumlaude.com":
@@ -80,6 +84,8 @@ class ExactOriginMiddleware:
 
 def _signed_return_path(request):
     """Restrict public post-login navigation to two real SEO lesson paths."""
+    if getattr(settings, "SCHOOL_ADMIN_PRIVATE_DEV", False):
+        return "/school-admin/"
     if request.sumlaude_origin != settings.CANONICAL_ORIGIN:
         return "/professional/gtm-001"
     candidate = request.GET.get("next", "")
@@ -296,6 +302,13 @@ def callback(request):
 @require_GET
 def session_state(request):
     """Project the current sign-in and onboarding state without token material."""
+    if getattr(settings, "SCHOOL_ADMIN_PRIVATE_DEV", False):
+        if _identity_active(request):
+            # Authentication is not school authority; the dedicated activation
+            # endpoint must resolve the currently scoped S03 capability.
+            return JsonResponse({"authenticated": True,
+                                 "productAuthorized": "school-admin-check-required"})
+        return JsonResponse({"authenticated": False})
     principal = _active(request)
     if not principal:
         if settings.REQUIRE_GTM_ADULT_CHOICE:

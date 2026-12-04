@@ -246,7 +246,16 @@ def identity_session_lock(view):
                 return response
         except AdminDenied:
             return JsonResponse({"error": "school administration unavailable"}, status=403)
-        except (AdminUnavailable, DatabaseError, SessionInterrupted, UpdateError):
+        except (AdminUnavailable, DatabaseError, SessionInterrupted, UpdateError) as exc:
+            # Only allowlisted categories and SQLSTATE, never exception text.
+            category = ("session_update" if isinstance(exc, UpdateError) else
+                        "session_interrupted" if isinstance(exc, SessionInterrupted) else
+                        "identity_database" if isinstance(exc, DatabaseError) else
+                        "admin_unavailable")
+            cause = exc.__cause__ if isinstance(exc, DatabaseError) else None
+            state = getattr(cause, "sqlstate", None)
+            state = state if isinstance(state, str) and re.fullmatch(r"[A-Z0-9]{5}", state) else "none"
+            _LOG.warning("school_admin_session_failure category=%s sqlstate=%s", category, state)
             # A final middleware save can fail after activation. Its Django
             # transaction has rolled back; revoke the server-only capability
             # too, without exposing secrets or claiming successful logout.

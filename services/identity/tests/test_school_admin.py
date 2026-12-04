@@ -298,8 +298,11 @@ class SchoolAdminBrowserTests(SimpleTestCase):
             if store.get(school_admin.SESSION_KEY, {}).get("blocked"):
                 raise UpdateError("synthetic stale session")
             return original(store, *args, **kwargs)
-        with mock.patch.object(SessionStore, "save", fail_blocked):
+        with mock.patch.object(SessionStore, "save", fail_blocked), self.assertLogs(
+                school_admin.__name__, level="WARNING") as logs:
             response = self._post("/auth/logout", {}, token)
+        self.assertIn("category=session_update sqlstate=none", "\n".join(logs.output))
+        self.assertNotIn("synthetic stale session", "\n".join(logs.output))
         self.assertEqual(response.status_code, 503)
         self.mocks[6].assert_called_once_with("d" * 64)
         self.assertNotIn("synthetic stale session", response.content.decode())

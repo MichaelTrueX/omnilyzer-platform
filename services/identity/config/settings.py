@@ -5,6 +5,7 @@ Related: services/identity/config/urls.py, services/identity/identity_bff/views.
     services/identity/tests/test_identity.py, services/identity/omnilyzer-identity.service.
 """
 import os
+import socket
 from pathlib import Path
 from urllib.parse import urlparse
 from cryptography.fernet import Fernet
@@ -30,11 +31,21 @@ except (ValueError, TypeError) as exc:
     raise RuntimeError("invalid token encryption key") from exc
 
 DEBUG = False
+# A distinct settings module is required for the narrowly scoped DEV pilot.
+# The normal production config remains fixed to its accepted public origin.
+SCHOOL_ADMIN_PRIVATE_DEV = os.environ.get("DJANGO_SETTINGS_MODULE") == "config.school_admin_dev_settings"
+if SCHOOL_ADMIN_PRIVATE_DEV:
+    if socket.gethostname().split(".")[0] != "truexdevelopment" or os.geteuid() == 0:
+        raise RuntimeError("private school administrator DEV host required")
+    if os.environ.get("SUMLAUDE_SCHOOL_ADMIN_PRIVATE_DEV_APPROVED") != "1":
+        raise RuntimeError("private school administrator DEV configuration not approved")
+_PRIVATE_DEV_ORIGIN = "https://school-admin-dev.localhost:18444"
+_PRIVATE_DEV_ISSUER = "https://truexdevelopment.tail52e570.ts.net/realms/omnilyzer-dev"
 # Section: Preserve the active app host and require an explicit OFF-by-default
 # release flag before the SAME existing BFF may serve canonical public lessons.
 # Neither host may set Domain cookies or accept wildcard callback URLs.
 PRODUCT_ORIGIN = required("PRODUCT_ORIGIN").rstrip("/")
-if PRODUCT_ORIGIN != "https://app.sumlaude.com":
+if PRODUCT_ORIGIN != (_PRIVATE_DEV_ORIGIN if SCHOOL_ADMIN_PRIVATE_DEV else "https://app.sumlaude.com"):
     raise RuntimeError("product origin must equal approved Sumlaude HTTPS origin")
 parsed = urlparse(PRODUCT_ORIGIN)
 if parsed.scheme != "https" or not parsed.hostname or parsed.path or parsed.query or parsed.fragment:
@@ -44,6 +55,8 @@ _canonical_flag = os.environ.get("SUMLAUDE_CANONICAL_AUTH_ENABLED", "0")
 if _canonical_flag not in ("0", "1"):
     raise RuntimeError("invalid canonical identity release flag")
 CANONICAL_AUTH_ENABLED = _canonical_flag == "1"
+if SCHOOL_ADMIN_PRIVATE_DEV and CANONICAL_AUTH_ENABLED:
+    raise RuntimeError("canonical public auth forbidden in private DEV")
 ALLOWED_HOSTS = [parsed.hostname]
 if CANONICAL_AUTH_ENABLED:
     ALLOWED_HOSTS.append("sumlaude.com")
@@ -55,6 +68,9 @@ if urlparse(OIDC_ISSUER).scheme != "https":
     raise RuntimeError("OIDC issuer must be HTTPS")
 OIDC_CLIENT_ID = required("OIDC_CLIENT_ID")
 OIDC_CLIENT_SECRET = required("OIDC_CLIENT_SECRET")
+if SCHOOL_ADMIN_PRIVATE_DEV and (OIDC_ISSUER != _PRIVATE_DEV_ISSUER
+        or OIDC_CLIENT_ID != "sumlaude-school-admin-dev"):
+    raise RuntimeError("exact private DEV issuer and dedicated client required")
 OIDC_REDIRECT_URI = PRODUCT_ORIGIN + "/auth/callback"
 SUMLAUDE_ISSUER_DSN = required("SUMLAUDE_ISSUER_DSN")
 SUMLAUDE_ISSUE_FUNCTION = os.environ.get(
@@ -73,6 +89,8 @@ _guardian_flag = os.environ.get("SUMLAUDE_GUARDIAN_EMAIL_ENABLED", "0")
 if _guardian_flag not in ("0", "1"):
     raise RuntimeError("invalid guardian email release flag")
 GUARDIAN_EMAIL_ENABLED = _guardian_flag == "1"
+if SCHOOL_ADMIN_PRIVATE_DEV and GUARDIAN_EMAIL_ENABLED:
+    raise RuntimeError("guardian email forbidden in private administrator DEV")
 
 
 # Section: School administration is separately approved and OFF by default.
@@ -90,11 +108,12 @@ if SCHOOL_ADMIN_ENABLED:
             or SCHOOL_ADMIN_DSN == SUMLAUDE_ISSUER_DSN
             or len(_school_admin_key) != 64
             or any(char not in "0123456789abcdef" for char in _school_admin_key)
-            or OIDC_ISSUER != "https://login.omnilyzer.ai/realms/omnilyzer"):
+            or OIDC_ISSUER != (_PRIVATE_DEV_ISSUER if SCHOOL_ADMIN_PRIVATE_DEV
+                               else "https://login.omnilyzer.ai/realms/omnilyzer")):
         raise RuntimeError("dedicated school administrator configuration required")
     SCHOOL_ADMIN_ATTESTATION_KEY = bytes.fromhex(_school_admin_key)
 
-ROOT_URLCONF = "config.urls"
+ROOT_URLCONF = "config.school_admin_dev_urls" if SCHOOL_ADMIN_PRIVATE_DEV else "config.urls"
 USE_TZ = True
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 INSTALLED_APPS = ["django.contrib.contenttypes", "django.contrib.sessions", "identity_bff"]
@@ -108,7 +127,8 @@ MIDDLEWARE = [
 ]
 X_FRAME_OPTIONS = "DENY"
 SESSION_ENGINE = "django.contrib.sessions.backends.db"
-SESSION_COOKIE_NAME = "__Host-omnilyzer_identity"
+SESSION_COOKIE_NAME = ("__Host-omnilyzer_school_admin_dev" if SCHOOL_ADMIN_PRIVATE_DEV
+                       else "__Host-omnilyzer_identity")
 SESSION_COOKIE_SECURE = True
 SESSION_COOKIE_HTTPONLY = True
 SESSION_COOKIE_SAMESITE = "Lax"
@@ -139,3 +159,34 @@ DATABASES = {"default": {
     "CONN_MAX_AGE": 0,
     "OPTIONS": {"connect_timeout": 5},
 }}
+
+# Section: Private DEV is admin-only and cannot connect to learner services.
+# The dedicated source-reviewed operator supplies exactly these connection
+# identifiers; a non-production client secret and keys remain outside Git.
+if SCHOOL_ADMIN_PRIVATE_DEV:
+    # libpq environment defaults must not replace the explicit socket/host.
+    if any(name.startswith("PG") for name in os.environ):
+        raise RuntimeError("inherited libpq environment forbidden in private DEV")
+    if (os.environ["PRODUCT_ORIGIN"] != _PRIVATE_DEV_ORIGIN
+            or os.environ["OIDC_ISSUER"] != _PRIVATE_DEV_ISSUER):
+        raise RuntimeError("private DEV endpoints must be exact")
+    from psycopg import ProgrammingError
+    from psycopg.conninfo import conninfo_to_dict
+    try:
+        _admin_conn = conninfo_to_dict(SCHOOL_ADMIN_DSN)
+    except (ValueError, ProgrammingError):
+        raise RuntimeError("invalid private DEV database configuration") from None
+    if (not SCHOOL_ADMIN_ENABLED
+            or SUMLAUDE_ISSUER_DSN != "dbname=disabled_admin_dev_learner"
+            or DATABASES["default"]["NAME"] != "m01_school_admin_dev_identity"
+            or DATABASES["default"]["USER"] != "m01_school_admin_dev_identity"
+            or DATABASES["default"]["HOST"] != "127.0.0.1"
+            or DATABASES["default"]["PORT"] != "5432"
+            or set(_admin_conn) != {"host", "port", "dbname", "user", "password"}
+            or _admin_conn.get("host") != "/run/sumlaude-school-admin-dev"
+            or _admin_conn.get("port") != "5432"
+            or _admin_conn.get("dbname") != "sumlaude_learning"
+            or _admin_conn.get("user") != "sumlaude_school_admin_dev_bff"
+            or not _admin_conn.get("password")):
+        raise RuntimeError("private DEV database isolation required")
+    # Private HTTPS termination must preserve the existing security headers.

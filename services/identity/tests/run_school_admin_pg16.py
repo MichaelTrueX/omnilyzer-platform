@@ -162,7 +162,7 @@ def cluster(pg_bin):
             db.execute("CREATE DATABASE m01_identity")
         print("POSTGRES", "16.15", "socket-only", "uid=" + str(os.getuid()), flush=True)
         yield runtime
-        cleanup = True
+        cleanup = runtime.tests_passed
     finally:
         try:
             if "django.db" in sys.modules:
@@ -195,6 +195,7 @@ class Runtime:
         self.root, self.pg_bin, self.sock, self.port = root, pg_bin, sock, port
         self.key = secrets.token_bytes(32)
         self.actor = 20000
+        self.tests_passed = False
 
     def dsn(self, user="postgres", database="sumlaude_learning"):
         """Build a private local synthetic DSN with an identifiable test application."""
@@ -580,6 +581,8 @@ class SchoolAdminPostgresTests(unittest.TestCase):
              lambda c, a, m: (m,), None),
         ]
         for name, revoke_sql, params, restore in cases:
+            workers_stopped = False
+            scope_restored = False
             with self.subTest(row=name):
                 principal, actor, member = self.runtime.principal(legacy=name == "legacy role")
                 context = admin.issue(principal, ORG, PROGRAM, ORIGIN, int(time.time()) + 600)
@@ -590,7 +593,7 @@ class SchoolAdminPostgresTests(unittest.TestCase):
                 def pause_after_validation(*args):
                     """Instrument only scheduling; all authorization and SQL remain real."""
                     paused.set()
-                    if not release.wait(5):
+                    if not release.wait(10):
                         raise RuntimeError("Test release timeout")
                     return original(*args)
                 def operation():
@@ -604,6 +607,7 @@ class SchoolAdminPostgresTests(unittest.TestCase):
                     """Revoke one protected row using a second owner test connection."""
                     try:
                         with psycopg.connect(self.runtime.dsn()) as db:
+                            db.execute("SET LOCAL statement_timeout='12s'")
                             revoker_result["pid"] = db.info.backend_pid
                             revoker_ready.set()
                             db.execute(revoke_sql, params(context, actor, member))
@@ -611,25 +615,38 @@ class SchoolAdminPostgresTests(unittest.TestCase):
                         revoker_result["error"] = exc
                 worker = threading.Thread(target=operation)
                 revoking = None
+                revoker_started = False
                 try:
                     with mock.patch.object(admin, "_operation", side_effect=pause_after_validation):
-                        worker.start()
-                        try:
-                            self.assertTrue(paused.wait(3))
-                            pid = self.runtime.sql("SELECT pid FROM pg_stat_activity "
-                                                   "WHERE application_name='m01_qa_m01_admin_operations' "
-                                                   "AND state='idle in transaction'")[0][0]
-                            revoking = threading.Thread(target=revoker)
-                            revoking.start()
-                            self.assertTrue(revoker_ready.wait(3))
-                            self.wait_blocked(revoker_result["pid"], pid)
-                        finally:
-                            release.set()
-                            worker.join(15)
-                            if revoking is not None:
-                                revoking.join(15)
-                            self.assertFalse(worker.is_alive() or
-                                             (revoking is not None and revoking.is_alive()))
+                        # The pause budget is test-only. Allow more than the
+                        # 10-second pause before idle-transaction termination.
+                        original_database = admin._database
+                        @contextmanager
+                        def race_database():
+                            """Bound the test-only idle timeout above the observer budget."""
+                            with original_database() as connection:
+                                connection.execute("SET LOCAL idle_in_transaction_session_timeout='15s'")
+                                yield connection
+                        with mock.patch.object(admin, "_database", side_effect=race_database):
+                            worker.start()
+                            try:
+                                self.assertTrue(paused.wait(3))
+                                pid = self.runtime.sql("SELECT pid FROM pg_stat_activity "
+                                                       "WHERE application_name='m01_qa_m01_admin_operations' "
+                                                       "AND state='idle in transaction'")[0][0]
+                                revoking = threading.Thread(target=revoker)
+                                revoking.start()
+                                revoker_started = True
+                                self.assertTrue(revoker_ready.wait(3))
+                                self.wait_blocked(revoker_result["pid"], pid)
+                            finally:
+                                release.set()
+                                worker.join(15)
+                                if revoker_started:
+                                    revoking.join(15)
+                                workers_stopped = not worker.is_alive() and (
+                                    not revoker_started or not revoking.is_alive())
+                                self.assertTrue(workers_stopped, "Race worker survived cleanup")
                     self.assertNotIn("error", operation_result, operation_result)
                     self.assertNotIn("error", revoker_result, revoker_result)
                     self.assert_denied(lambda: admin.execute(principal, context, ORG,
@@ -639,8 +656,13 @@ class SchoolAdminPostgresTests(unittest.TestCase):
                     # Restore even when pause/wait assertions fail, only after
                     # workers have stopped. Do not write concurrently with a
                     # still-running revoker.
-                    if restore and not worker.is_alive() and (revoking is None or not revoking.is_alive()):
-                        self.runtime.sql(restore)
+                    if workers_stopped:
+                        if restore:
+                            self.runtime.sql(restore)
+                        scope_restored = True
+            # Stop the entire loop after incomplete cleanup or restoration.
+            if not workers_stopped or not scope_restored:
+                self.fail("Race case did not prove worker cleanup and scope restoration; refusing next case")
 
     def test_expiry_during_advisory_wait_rolls_back_real_create(self):
         """Observe a real advisory wait, then expire the capability before release."""
@@ -1024,7 +1046,8 @@ def main():
         SchoolAdminPostgresTests.runtime = runtime
         suite = unittest.defaultTestLoader.loadTestsFromTestCase(SchoolAdminPostgresTests)
         result = unittest.TextTestRunner(verbosity=2).run(suite)
-        if not result.wasSuccessful():
+        runtime.tests_passed = result.wasSuccessful()
+        if not runtime.tests_passed:
             return 1
         print("M01_S03_SQL116_ADMIN_GATEWAY_PG16_REDUCED_SCHEMA_PASS", flush=True)
     return 0
