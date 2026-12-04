@@ -4,9 +4,8 @@ Purpose: Execute the M01 school-admin boundary on disposable PostgreSQL 16 with
     a separate real Django session database. All people, schools and keys are
     synthetic. This is reduced-schema source QA, not production-schema parity.
 Related: identity_bff/{school_admin,school_admin_views,views}.py,
-    ops/school_admin_sessions.sql.review, tests/test_school_admin.py;
-    SHSLearningStudio PR389 at 766ec10c557ecff67093d660cdd6b101aadf5aaa and
-    retained PR230 identity definition at 52b9d83bae2506c35cde5e466c206d00305197c4.
+    tests/test_school_admin.py; SHSLearningStudio PR389 at
+    a943db90add93db26e45bbbebf002c876d23f634 (exact administrator block of SQL111).
 
 Run with the identity requirements installed:
     python services/identity/tests/run_school_admin_pg16.py \
@@ -51,8 +50,8 @@ SOURCE_PINS = {
         "b821d6998a28c8ea8d027a78fcd287ee94b31003",
     "scripts/qa/s03-curriculum-schema-draft-pg16.sql":
         "4cd04393deaf168e07f5e2681518c2934c32895d",
-    "scripts/production/s03-native-full-schema.sql.candidate":
-        "cc78db7c41451b74cd31de2a2ddbcbac999f71d6",
+    "backend/migrations/111_sumlaude_dedicated_curriculum_preview.sql":
+        "397b2880c3e64944a7779c21b39875351dca09dc",
 }
 ISSUER = "https://login.omnilyzer.ai/realms/omnilyzer"
 ORIGIN = "https://app.sumlaude.com"
@@ -62,8 +61,8 @@ OTHER_ORG = "22222222-2222-4222-8222-222222222222"
 OTHER_PROGRAM = "44444444-4444-4444-8444-444444444444"
 EDITION = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
 ENROLLMENT = "a3333333-3333-4333-8333-333333333333"
-LOCK_SQL = ("SELECT sumlaude_auth.lock_school_admin_session"
-            "(%s,%s,%s,%s::uuid,%s::uuid,%s)")
+LOCK_SQL = ("SELECT sumlaude_auth.resolve_school_admin_session"
+            "(%s,%s,%s,%s::uuid,%s::uuid)")
 WRAPPERS = (
     "public.sumlaude_curriculum_api_school_status(integer,uuid,uuid,text)",
     "public.sumlaude_curriculum_api_create_overlay(integer,uuid,uuid,uuid,text,text)",
@@ -170,7 +169,7 @@ class Runtime:
                         "ON_ERROR_STOP=1", "-f", str(path)], cwd=cwd)
 
     def prepare(self, sources):
-        """Load exact SQL109/110 and explicitly reduced identity/SQL111 prerequisites."""
+        """Load SQL109/110 and exact S03 SQL111 admin block in the reduced fixture."""
         stage = self.root / "source"
         (stage / "backend/migrations").mkdir(parents=True)
         for number in ("109", "110"):
@@ -197,47 +196,27 @@ class Runtime:
             ALTER TABLE valoria_memberships ALTER COLUMN role SET NOT NULL;
             ALTER TABLE valoria_memberships ALTER COLUMN status SET NOT NULL;
         """)
-        for role in ("sumlaude_identity_lookup_owner", "sumlaude_schema_owner",
-                     "sumlaude_scope_owner", "sumlaude_reader_owner", "sumlaude_grader_owner",
-                     "sumlaude_publisher_guard_owner", "sumlaude_curriculum_admin_api"):
-            self.sql("CREATE ROLE " + role + " NOLOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS "
-                     "NOCREATEDB NOCREATEROLE NOREPLICATION")
         for role in ("sumlaude_app", "sumlaude_identity_issuer",
-                     "m01_admin_issuer", "m01_admin_operations", "m01_identity_runtime"):
+                     "m01_admin_other", "m01_admin_operations", "m01_identity_runtime"):
             self.sql("CREATE ROLE " + role + " LOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS "
                      "NOCREATEDB NOCREATEROLE NOREPLICATION")
             self.sql("GRANT CONNECT ON DATABASE sumlaude_learning TO " + role)
-        historical = sources["scripts/production/s03-native-full-schema.sql.candidate"]
-        link = historical[historical.index("CREATE TABLE sumlaude_private.external_identity_links ("):
-                          historical.index("-- Unique cryptographically random session cookie")]
-        self.sql(link)
-        self.sql("""
-            GRANT USAGE ON SCHEMA public,sumlaude_private,sumlaude_auth
-              TO sumlaude_identity_lookup_owner;
-            GRANT SELECT(id,is_active,email_verified,account_status)
-              ON users TO sumlaude_identity_lookup_owner;
-            CREATE POLICY sum_bff_account_resolver ON users FOR SELECT
-              TO sumlaude_identity_lookup_owner USING(true);
-            -- Uncalled shape-only prerequisite, not the real learner admission implementation.
-            CREATE FUNCTION sumlaude_auth.issue_admitted_oidc_session(
-                text,text,bytea,timestamptz) RETURNS integer
-              LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog
-              AS 'SELECT NULL::integer';
-            ALTER FUNCTION sumlaude_auth.issue_admitted_oidc_session(text,text,bytea,timestamptz)
-              OWNER TO sumlaude_identity_lookup_owner;
-            REVOKE ALL ON FUNCTION
-              sumlaude_auth.issue_admitted_oidc_session(text,text,bytea,timestamptz) FROM PUBLIC;
-            GRANT USAGE ON SCHEMA public TO sumlaude_curriculum_admin_api;
-        """)
-        # Only SQL111's five administrator grants are reproduced; learner preview is unrelated.
+        # The old reduced fixture selects shs_app at SQL110 time. This legacy
+        # NOLOGIN fixture role is not the CURRENT35 runtime; remove its five
+        # old grants so the fixture reflects the dedicated standalone model.
         for signature in WRAPPERS:
-            self.sql("GRANT EXECUTE ON FUNCTION " + signature + " TO sumlaude_curriculum_admin_api")
-        candidate = IDENTITY / "ops/school_admin_sessions.sql.review"
-        print("CANDIDATE_SHA256", hashlib.sha256(candidate.read_bytes()).hexdigest(), flush=True)
+            self.sql("REVOKE EXECUTE ON FUNCTION " + signature + " FROM shs_app")
+        # Test the actual administrator definitions, not copied/reimplemented
+        # stubs. S03 already tests full CURRENT35 and the learner part of 111.
+        migration = sources["backend/migrations/111_sumlaude_dedicated_curriculum_preview.sql"]
+        block = migration[migration.index("-- Separate NOLOGIN capability for future M01 school administration."):
+                          migration.index("-- Down Migration")]
+        candidate = stage / "111-exact-admin-block.sql"
+        candidate.write_text(block)
+        print("S03_ADMIN_BLOCK_SHA256", hashlib.sha256(candidate.read_bytes()).hexdigest(), flush=True)
         self.psql(candidate, stage)
         self.sql("""
-            GRANT sumlaude_school_admin_issuer TO m01_admin_issuer;
-            GRANT sumlaude_curriculum_admin_api TO m01_admin_operations;
+            GRANT sumlaude_curriculum_admin_api TO m01_admin_operations,m01_admin_other;
         """)
         self.sql("INSERT INTO public.sumlaude_curriculum_api_keys(id,secret) VALUES(1,%s)",
                  (self.key,))
@@ -273,7 +252,6 @@ class Runtime:
             "IDENTITY_PG_PASSWORD": "unused-private-local-socket",
             "IDENTITY_PG_HOST": str(self.sock), "IDENTITY_PG_PORT": str(self.port),
             "SUMLAUDE_SCHOOL_ADMIN_ENABLED": "1",
-            "SUMLAUDE_SCHOOL_ADMIN_ISSUER_DSN": self.dsn("m01_admin_issuer"),
             "SUMLAUDE_SCHOOL_ADMIN_DSN": self.dsn("m01_admin_operations"),
             "SUMLAUDE_SCHOOL_ADMIN_KEY_HEX": self.key.hex(),
         })
@@ -299,8 +277,11 @@ class Runtime:
         if legacy:
             self.sql("INSERT INTO valoria_membership_roles(membership_id,role) "
                      "VALUES(%s,'organization_admin')", (member,))
-        self.sql("INSERT INTO sumlaude_private.external_identity_links(user_id,issuer,subject) "
-                 "VALUES(%s,%s,%s)", (actor, ISSUER, subject))
+        self.sql("""INSERT INTO sumlaude_private.school_admin_identity_links
+          (actor,issuer,subject,adult_status,adult_declared_at,evidence_ref,expires_at)
+          VALUES(%s,%s,%s,'declared_adult',clock_timestamp()-interval '1 second',
+                 'synthetic:reviewed-adult',clock_timestamp()+interval '1 hour')""",
+                 (actor, ISSUER, subject))
         return {"issuer": ISSUER, "sub": subject}, actor, member
 
 
@@ -326,8 +307,7 @@ class SchoolAdminPostgresTests(unittest.TestCase):
     def scope(self, context=None, principal=None):
         """Build the exact private resolver arguments for direct SQL negative probes."""
         context, principal = context or self.context, principal or self.principal
-        return (principal["issuer"], principal["sub"], bytes.fromhex(context["digest"]),
-                ORG, PROGRAM, ORIGIN)
+        return (context["digest"], principal["issuer"], principal["sub"], ORG, PROGRAM)
 
     def assert_denied(self, function):
         """Assert authorization/configuration denial without accepting arbitrary exceptions."""
@@ -385,37 +365,35 @@ class SchoolAdminPostgresTests(unittest.TestCase):
         self.assertEqual(self.effect_counts(request["operationId"]), (1, 1, 1))
         self.assertIsInstance(first["id"], str)
 
-    def test_full_identity_scope_origin_and_digest_sql_negatives(self):
-        """Real SQL rejects foreign issuer/subject/org/program/origin and malformed digests."""
+    def test_full_identity_scope_and_digest_sql_negatives(self):
+        """Real SQL rejects foreign issuer/subject/org/program and malformed digests."""
         original = list(self.scope())
-        changes = [(0, ISSUER + "/foreign"), (1, "other-opaque-subject"),
-                   (2, secrets.token_bytes(32)), (2, b"short"),
-                   (3, OTHER_ORG), (4, OTHER_PROGRAM), (5, "https://sumlaude.com")]
+        changes = [(0, secrets.token_hex(32)), (0, "short"),
+                   (1, ISSUER + "/foreign"), (2, "other-opaque-subject"),
+                   (3, OTHER_ORG), (4, OTHER_PROGRAM)]
         for position, value in changes:
             with self.subTest(position=position, kind=type(value).__name__):
                 params = original.copy()
                 params[position] = value
                 def resolve():
                     """Probe the actual definer under the correct nonowner capability."""
-                    with admin._database(admin.ADMIN_ROLE) as connection:
+                    with admin._database() as connection:
                         connection.execute(LOCK_SQL, tuple(params)).fetchone()
                 self.assert_denied(resolve)
 
     def test_expired_revoked_and_immutable_identity(self):
         """Expiry/revocation deny real operations and identity remapping is independently blocked."""
-        self.runtime.sql("""
-            UPDATE sumlaude_private.school_admin_sessions
-            SET created_at=statement_timestamp()-interval '601 seconds',
-                expires_at=statement_timestamp()-interval '1 second'
-            WHERE session_sha256=%s
-        """, (bytes.fromhex(self.context["digest"]),))
-        self.assert_denied(lambda: self.run_action({"action": "status"}))
-        self.context = admin.issue(self.principal, ORG, PROGRAM, ORIGIN, int(time.time()) + 600)
+        # SQL111 makes expiry immutable. Issue a genuinely short session
+        # instead of changing protected timestamps as the old fixture did.
+        expires = int(time.time()) + 2
+        short = admin.issue(self.principal, ORG, PROGRAM, ORIGIN, expires)
+        time.sleep(max(0, expires - time.time()) + 0.05)
+        self.assert_denied(lambda: self.run_action({"action": "status"}, context=short))
         with self.assertRaises(psycopg.errors.InsufficientPrivilege):
-            self.runtime.sql("UPDATE sumlaude_private.external_identity_links SET subject=%s "
-                             "WHERE user_id=%s", ("changed-opaque-subject", self.actor))
-        self.runtime.sql("UPDATE sumlaude_private.external_identity_links SET revoked_at=clock_timestamp() "
-                         "WHERE user_id=%s", (self.actor,))
+            self.runtime.sql("UPDATE sumlaude_private.school_admin_identity_links SET subject=%s "
+                             "WHERE actor=%s", ("changed-opaque-subject", self.actor))
+        self.runtime.sql("UPDATE sumlaude_private.school_admin_identity_links SET revoked_at=clock_timestamp() "
+                         "WHERE actor=%s", (self.actor,))
         self.assert_denied(lambda: self.run_action({"action": "status"}))
         self.assert_denied(lambda: admin.issue(self.principal, ORG, PROGRAM, ORIGIN,
                                               int(time.time()) + 600))
@@ -439,7 +417,7 @@ class SchoolAdminPostgresTests(unittest.TestCase):
 
     def test_wrong_credentials_raw_grants_and_temp_namespace(self):
         """Actual learner/issuer/privileged credentials and extra SQL powers fail closed."""
-        for user in ("sumlaude_app", "sumlaude_identity_issuer", "m01_admin_issuer", "postgres"):
+        for user in ("sumlaude_app", "sumlaude_identity_issuer", "m01_admin_other", "postgres"):
             with self.subTest(user=user), override_settings(SCHOOL_ADMIN_DSN=self.runtime.dsn(user)):
                 self.assert_denied(lambda: self.run_action({"action": "status"}))
         probes = [
@@ -465,6 +443,32 @@ class SchoolAdminPostgresTests(unittest.TestCase):
                 with connection.transaction():
                     connection.execute("SET LOCAL ROLE sumlaude_curriculum_admin_api")
                     connection.execute(LOCK_SQL, self.scope())
+
+    def test_consumed_digest_and_old_wrapper_denied(self):
+        """Old actor wrappers and reused digest cannot bypass the new gateway."""
+        with admin._database() as connection:
+            for signature in WRAPPERS:
+                self.assertFalse(connection.execute(
+                    "SELECT has_function_privilege(current_user,%s,'EXECUTE')",
+                    (signature,)).fetchone()[0])
+        admin.revoke(self.context)
+        def reissue():
+            """A revoked digest cannot be resurrected by the same restricted login."""
+            with admin._database() as connection:
+                connection.execute(
+                    "SELECT sumlaude_auth.issue_school_admin_session(%s,%s,%s,%s::uuid,%s::uuid,%s)",
+                    (self.principal["issuer"], self.principal["sub"], self.context["digest"],
+                     ORG, PROGRAM, datetime.fromtimestamp(time.time()+60, timezone.utc)))
+        self.assert_denied(reissue)
+
+    def test_missing_adult_binding_and_revoked_declaration_deny(self):
+        """School role and signed identity alone do not replace adult binding."""
+        missing = {"issuer": ISSUER, "sub": "synthetic-unbound-administrator"}
+        self.assert_denied(lambda: admin.issue(missing, ORG, PROGRAM, ORIGIN, int(time.time())+60))
+        self.runtime.sql("UPDATE sumlaude_private.school_admin_identity_links "
+                         "SET adult_status='revoked' WHERE actor=%s", (self.actor,))
+        self.assert_denied(lambda: self.run_action({"action": "status"}))
+        self.assert_denied(lambda: admin.issue(self.principal, ORG, PROGRAM, ORIGIN, int(time.time())+60))
 
     def test_wrong_attestation_and_failed_response_roll_back(self):
         """Real SQL rejects a false key; response validation failure rolls back receipt and effect."""
@@ -505,9 +509,9 @@ class SchoolAdminPostgresTests(unittest.TestCase):
         """Session/link/user/school/program/member locks span real SQL action and exact replay."""
         cases = [
             ("session", "UPDATE sumlaude_private.school_admin_sessions SET revoked_at=clock_timestamp() "
-             "WHERE session_sha256=%s", lambda c, a, m: (bytes.fromhex(c["digest"]),), None),
-            ("link", "UPDATE sumlaude_private.external_identity_links SET revoked_at=clock_timestamp() "
-             "WHERE user_id=%s", lambda c, a, m: (a,), None),
+             "WHERE digest=%s", lambda c, a, m: (c["digest"],), None),
+            ("link", "UPDATE sumlaude_private.school_admin_identity_links SET revoked_at=clock_timestamp() "
+             "WHERE actor=%s", lambda c, a, m: (a,), None),
             ("user", "UPDATE users SET is_active=false WHERE id=%s",
              lambda c, a, m: (a,), None),
             ("membership", "UPDATE valoria_memberships SET status='inactive' WHERE id=%s",
@@ -870,7 +874,7 @@ class SchoolAdminPostgresTests(unittest.TestCase):
         request = self.activation_request()
         old_key = request.session.session_key
         before = self.runtime.sql("SELECT count(*) FROM sumlaude_private.school_admin_sessions "
-                                  "WHERE user_id=%s", (self.actor,))[0][0]
+                                  "WHERE identity_id IN (SELECT id FROM sumlaude_private.school_admin_identity_links WHERE actor=%s)", (self.actor,))[0][0]
         original_save, injected = SessionStore.save, []
         def fail_final_save(store, *args, **kwargs):
             """Inject a genuine PostgreSQL failure only after CSRF middleware changes the secret."""
@@ -886,7 +890,8 @@ class SchoolAdminPostgresTests(unittest.TestCase):
         self.assertNotIn(settings.SESSION_COOKIE_NAME, response.cookies)
         self.assertTrue(SessionStore().exists(old_key))
         counts = self.runtime.sql("SELECT count(*),count(*) FILTER(WHERE revoked_at IS NULL) "
-                                 "FROM sumlaude_private.school_admin_sessions WHERE user_id=%s",
+                                 "FROM sumlaude_private.school_admin_sessions WHERE identity_id IN "
+                                 "(SELECT id FROM sumlaude_private.school_admin_identity_links WHERE actor=%s)",
                                  (self.actor,))[0]
         self.assertEqual(counts, (before + 1, 0))
 
@@ -897,7 +902,7 @@ class SchoolAdminPostgresTests(unittest.TestCase):
         request = self.activation_request()
         old_key = request.session.session_key
         before = self.runtime.sql("SELECT count(*) FROM sumlaude_private.school_admin_sessions "
-                                  "WHERE user_id=%s", (self.actor,))[0][0]
+                                  "WHERE identity_id IN (SELECT id FROM sumlaude_private.school_admin_identity_links WHERE actor=%s)", (self.actor,))[0][0]
         self.runtime.sql("""
             CREATE FUNCTION public.m01_reject_session_commit() RETURNS trigger
             LANGUAGE plpgsql AS $$ BEGIN
@@ -915,7 +920,8 @@ class SchoolAdminPostgresTests(unittest.TestCase):
             self.assertNotIn(settings.SESSION_COOKIE_NAME, response.cookies)
             self.assertTrue(SessionStore().exists(old_key))
             counts = self.runtime.sql("SELECT count(*),count(*) FILTER(WHERE revoked_at IS NULL) "
-                                     "FROM sumlaude_private.school_admin_sessions WHERE user_id=%s",
+                                     "FROM sumlaude_private.school_admin_sessions WHERE identity_id IN "
+                                 "(SELECT id FROM sumlaude_private.school_admin_identity_links WHERE actor=%s)",
                                      (self.actor,))[0]
             self.assertEqual(counts, (before + 1, 0))
         finally:
@@ -938,7 +944,7 @@ def main():
         result = unittest.TextTestRunner(verbosity=2).run(suite)
         if not result.wasSuccessful():
             return 1
-        print("M01_SCHOOL_ADMIN_REAL_PG16_REDUCED_SCHEMA_PASS", flush=True)
+        print("M01_S03_SQL111_ADMIN_GATEWAY_PG16_REDUCED_SCHEMA_PASS", flush=True)
     return 0
 
 

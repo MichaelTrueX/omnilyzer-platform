@@ -76,19 +76,18 @@ GUARDIAN_EMAIL_ENABLED = _guardian_flag == "1"
 
 
 # Section: School administration is separately approved and OFF by default.
-# Reuse the BFF session/CSRF and existing SQL110 contracts, with two distinct
-# restricted logins and a separate server-only 32-byte curriculum key.
+# Reuse BFF session/CSRF and S03 SQL111 with one dedicated restricted login
+# (sessions bind to that login) and a separate server-only 32-byte HMAC key.
 _school_admin_flag = os.environ.get("SUMLAUDE_SCHOOL_ADMIN_ENABLED", "0")
 if _school_admin_flag not in ("0", "1"):
     raise RuntimeError("invalid school administrator release flag")
 SCHOOL_ADMIN_ENABLED = _school_admin_flag == "1"
-SCHOOL_ADMIN_ISSUER_DSN = os.environ.get("SUMLAUDE_SCHOOL_ADMIN_ISSUER_DSN", "")
 SCHOOL_ADMIN_DSN = os.environ.get("SUMLAUDE_SCHOOL_ADMIN_DSN", "")
 _school_admin_key = os.environ.get("SUMLAUDE_SCHOOL_ADMIN_KEY_HEX", "")
 SCHOOL_ADMIN_ATTESTATION_KEY = b""
 if SCHOOL_ADMIN_ENABLED:
-    if (not SCHOOL_ADMIN_ISSUER_DSN or not SCHOOL_ADMIN_DSN
-            or SCHOOL_ADMIN_ISSUER_DSN == SCHOOL_ADMIN_DSN
+    if (not SCHOOL_ADMIN_DSN
+            or SCHOOL_ADMIN_DSN == SUMLAUDE_ISSUER_DSN
             or len(_school_admin_key) != 64
             or any(char not in "0123456789abcdef" for char in _school_admin_key)
             or OIDC_ISSUER != "https://login.omnilyzer.ai/realms/omnilyzer"):

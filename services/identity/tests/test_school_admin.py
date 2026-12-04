@@ -2,7 +2,7 @@
 Purpose: Exercise the changed browser CSRF, identity-to-admin and failure
     boundaries without production data. SQL/lock evidence has a separate PG16 run.
 Related: identity_bff/school_admin.py, school_admin_views.py, views.py,
-    tests/run_school_admin_pg16.py, ops/school_admin_sessions.sql.review.
+    tests/run_school_admin_pg16.py, S03 PR389 SQL111.
 """
 from contextlib import nullcontext
 import hashlib
@@ -63,6 +63,7 @@ def context():
     return {
         "digest": hashlib.sha256(secret.encode("ascii")).hexdigest(),
         "sealed_secret": Fernet(settings.TOKEN_FERNET_KEY).encrypt(secret.encode("ascii")).decode(),
+        "principal": principal(),
         "organization_id": ORG, "program_id": PROGRAM, "origin": ORIGIN,
         "expires_at": int(time.time()) + 120,
     }
@@ -101,6 +102,8 @@ class SchoolAdminBrowserTests(SimpleTestCase):
         """Keep actual principal/session/input validation before the fake DB result."""
         school_admin._principal(identity)
         school_admin._session(state, org, program, origin)
+        if state.get("principal") != identity:
+            raise school_admin.AdminDenied("administrator identity changed")
         action = school_admin.validate_request(payload)
         if action["action"] == "status":
             return {"activeAdoption": None, "overlays": []}
@@ -168,6 +171,18 @@ class SchoolAdminBrowserTests(SimpleTestCase):
         self.assertEqual(self.client.session["s03_digest"], "d" * 64)
         self.mocks[8].assert_not_called()
         self.assertEqual(self._post(ROUTE, {"action": "status"}, self._csrf()).status_code, 403)
+
+    def test_explicit_minor_or_guardian_cannot_activate_admin(self):
+        """A known minor/guardian learner state never permits admin activation."""
+        self._login()
+        for age in ("under18", "guardian"):
+            session = self.client.session
+            session["age_choice"] = age
+            session.save()
+            response = self._post("/auth/school-admin",
+                {"organizationId": ORG, "programId": PROGRAM}, self._csrf())
+            self.assertEqual(response.status_code, 403)
+        self.mocks[8].assert_not_called()
 
     def test_old_csrf_is_invalid_after_login_and_admin_activation(self):
         """Both signed login and privilege activation invalidate earlier CSRF tokens."""
@@ -243,6 +258,19 @@ class SchoolAdminBrowserTests(SimpleTestCase):
         self.assertNotIn(school_admin.SESSION_KEY, self.client.session)
         self.assertEqual(self._post(ROUTE, {"action": "status"}, self._csrf()).status_code, 403)
 
+    def test_provider_rejection_and_failed_database_revoke_blocks_local_use(self):
+        """Provider rejection denies local access even if remote revocation fails."""
+        token = self._activate()
+        self.mocks[3].side_effect = oidc.IdentityError("invalid grant")
+        self.mocks[9].side_effect = school_admin.AdminUnavailable("unreachable")
+        response = self._post("/auth/school-admin",
+            {"organizationId": ORG, "programId": PROGRAM}, token)
+        self.assertEqual(response.status_code, 503)
+        self.assertTrue(self.client.session[school_admin.SESSION_KEY]["blocked"])
+        self.assertEqual(self._post(ROUTE, {"action": "status"}, self._csrf()).status_code, 403)
+        self.mocks[9].side_effect = None
+        self.assertEqual(self._post("/auth/logout", {}, self._csrf()).status_code, 200)
+
     def test_logout_revokes_admin_before_clearing_browser_session(self):
         """A confirmed logout revokes its product capability before local cleanup."""
         token = self._activate()
@@ -258,7 +286,12 @@ class SchoolAdminBrowserTests(SimpleTestCase):
         response = self._post("/auth/logout", {}, token)
         self.assertEqual(response.status_code, 503)
         self.assertIn(school_admin.SESSION_KEY, self.client.session)
+        self.assertTrue(self.client.session[school_admin.SESSION_KEY]["blocked"])
         self.assertNotIn("hidden DB detail", response.content.decode())
+        self.assertEqual(self._post(ROUTE, {"action": "status"}, self._csrf()).status_code, 403)
+        self.mocks[9].side_effect = None
+        self.assertEqual(self._post("/auth/logout", {}, self._csrf()).status_code, 200)
+        self.assertNotIn(school_admin.SESSION_KEY, self.client.session)
 
     def test_django_persistence_failure_compensates_admin_issuance(self):
         """A product capability is revoked when its paired Django save fails."""
@@ -329,13 +362,12 @@ class SchoolAdminContractTests(unittest.TestCase):
         action = school_admin.validate_request({"action": "create", "editionId": EDITION,
             "operationId": OPERATION, "changes": []})
         with mock.patch.object(school_admin.time, "time", return_value=1700000000):
-            _, parameters = school_admin._operation(action, 42, ORG, PROGRAM, key)
+            payload, proof = school_admin._operation(action, 42, ORG, PROGRAM, key)
             _, foreign = school_admin._operation(action, 43, ORG, PROGRAM, key)
-        proof = parameters[-1]
         self.assertEqual(proof.split(":")[:3],
             ["v1", "1700000000", OPERATION.replace("-", "")])
-        self.assertNotEqual(proof, foreign[-1])
-        self.assertEqual(parameters[:5], [42, ORG, PROGRAM, EDITION, "[]"])
+        self.assertNotEqual(proof, foreign)
+        self.assertEqual(payload, {"editionId": EDITION, "changesText": "[]"})
 
     def test_actual_nullable_edition_effective_date_is_projected(self):
         """SQL109 permits an unspecified DATE; SQL110 status legitimately returns null."""

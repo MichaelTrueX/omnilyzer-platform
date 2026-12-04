@@ -1,238 +1,180 @@
 <!--
 File: docs/operations/m01-school-admin-integration-20261204.md
-Purpose: Record the complete M01 STR-015 source implementation, actual DEV
-         validation, retained authentication boundary and remaining live gates.
+Purpose: Record the joined M01/S03 administrator contract, actual DEV
+         test evidence, exact dependencies and remaining activation conditions.
 Related: services/identity/identity_bff/{school_admin,school_admin_views,views}.py;
          services/identity/config/{settings,urls}.py;
-         services/identity/ops/school_admin_sessions.sql.review;
          services/identity/tests/{test_school_admin,run_school_admin_pg16}.py;
          docs/adr/0003-keycloak-bff-and-native-authentication.md.
 -->
 
 # M01 STR-015 school administrator integration
 
-## Current result and accountable scope
+## Current result, 4 December 2026
 
-**Source implementation and focused synthetic DEV validation completed on
-4 December 2026. The feature remains OFF by default. No live school-admin
-route, database installation, real school account or production release is
-claimed.**
+**Joined source implementation and synthetic PostgreSQL/Django validation
+complete. Default OFF. No live feature activation or real school provisioning.**
 
-M01 implemented the identity/session resolver requested by
-[platform Issue238](https://github.com/MichaelTrueX/omnilyzer-platform/issues/238#issuecomment-7347939615).
-The earlier handoff asking S03 to implement this missing M01 component is
-superseded by this source delivery. GitHub source and this evidence record
-are authoritative; no background memory or automatic cross-chat activation
-is implied.
+M01 owns the existing confidential Python BFF integration; S03 owns the
+database implementation in [PR389](https://github.com/MichaelTrueX/SHSLearningStudio/pull/389).
+The [latest S03 handoff](https://github.com/MichaelTrueX/SHSLearningStudio/blob/a943db90add93db26e45bbbebf002c876d23f634/docs/sumlaude/str015/S03-STR015-NATIVE-CURRICULUM-HANDOFF.md#4-december-2026-database-bound-administrator-identity-and-operation)
+supersedes M01's initial independent SQL review candidate and the earlier
+actor-supplied adapter. The overlapping M01 SQL candidate is removed; never
+install it. No applied migration108-110 is amended or replayed.
 
-Source bases:
+Exact inputs:
 
-- Platform main: `0a11c9475c94a819cd6b9464dc9b25075fb9d68d`.
-- S03 PR389: `766ec10c557ecff67093d660cdd6b101aadf5aaa`.
-- Historical protected identity definition, retained S03 PR230:
-  `52b9d83bae2506c35cde5e466c206d00305197c4`.
+- Omnilyzer main: `0a11c9475c94a819cd6b9464dc9b25075fb9d68d`.
+- Prior M01 PR320 source: `57da95cf29af2a1306efdd80cd3c73d680c3bee0`.
+- S03 PR389: `a943db90add93db26e45bbbebf002c876d23f634`.
+- S03 migration111 Git blob: `397b2880c3e64944a7779c21b39875351dca09dc`.
+- Extracted exact SQL111 administrator block SHA256:
+  `a42c957b71062228332a320f1a5b4000a7863a2fe583baa911a0d9284572087a`.
 
-The existing Python Django BFF owns the browser integration. The existing
-SQL110 curriculum functions retain business rules, HMAC verification,
-receipts, independent publication review and school authority. No new
-JavaScript service, second identity provider, generic framework or dependency
-was introduced. The unmounted legacy SHS routes are not used.
+[Canonical platform Issue238](https://github.com/MichaelTrueX/omnilyzer-platform/issues/238)
+records ownership. [ADR0003](../adr/0003-keycloak-bff-and-native-authentication.md)
+remains accepted: server-held encrypted OAuth credentials, opaque Secure
+HttpOnly host-only cookie, PostgreSQL sessions, exact Origin and session CSRF.
+No localStorage/bearer migration, new IdP, learner role inference, framework,
+JavaScript service or dependency is introduced.
 
-## User journey and acceptance boundary
+## User journey and HTTP contract
 
-An already authenticated, verified school administrator selects an
-organization/program, refreshes the same signed OIDC identity through the
-existing BFF, and receives a short-lived server-held administrator
-capability. A genuine school membership is required. A learner cookie,
-enrollment, numeric interpretation of OIDC subject or supplied role does
-not confer administrator access.
+A signed-in account with a separately reviewed, active S03 adult administrator
+binding and actual school membership can select one organization/programme.
+Known minor/guardian learner states are denied. Learner admission is not an
+administrator credential, and no real adult status is inferred from login.
 
-After session/CSRF rotation, the administrator can request the existing
-status, create, publish, adopt and upgrade operations. The browser retains
-its existing opaque HttpOnly identity cookie. An encrypted random admin
-secret stays in the existing Django session; only its SHA256 is stored in
-the private Sumlaude table.
+Both new POST routes require exact HTTPS app.sumlaude.com, the existing Django
+session cookie, exact Origin and the masked token from GET /auth/csrf in
+X-CSRFToken. No actor, role, identity or trusted authorization assertion is
+accepted from browser data. Resource UUIDs select scope only.
 
-Acceptance requires all of the following:
-
-1. Exact issuer plus complete opaque subject resolves through the existing
-   immutable identity link.
-2. Current administrator authority belongs to the requested school/program.
-3. Session, identity, user, school, program and membership revocation cannot
-   overtake a protected operation; receipt replay rechecks that authority.
-4. Missing, foreign or stale session CSRF and incorrect exact Origin fail.
-5. Identical create retries have one effect; changed-scope retries fail.
-6. Expiry after a lock wait rolls back the entire operation.
-7. A failed Django persistence/COMMIT cannot deliver a new usable capability.
-8. The existing learner/onboarding routes and token storage remain compatible.
-
-These criteria passed on the explicitly synthetic test boundary described
-below. A real signed-provider browser journey with an authorized school
-administrator remains a separate live acceptance condition.
-
-## HTTP contract
-
-Both routes require HTTPS on exactly `https://app.sumlaude.com`, the existing
-Django session cookie, exact Origin and the masked token from `GET /auth/csrf`
-in `X-CSRFToken`. Successful application responses are private, non-cacheable
-JSON. Earlier middleware denials retain the existing Django error responses.
-
-| Method and path | Body and behavior |
+| Route | Contract |
 | --- | --- |
-| POST `/auth/school-admin` | Exactly `organizationId` and `programId`. Refreshes and verifies the same OIDC identity, checks real authority, rotates the Django session and CSRF secret, returns `schoolAdmin`, `csrfResetRequired` and `expiresAt`. |
-| POST `/api/valoria/school-admin/organizations/{organizationId}/programs/{programId}/curriculum` | The strict existing S03 five-action request contract. URL IDs select resources; they never supply authority. |
+| POST `/auth/school-admin` | Exactly organizationId and programId. Refresh/verify the same OIDC identity, obtain the existing S03 capability, rotate session key/CSRF; return schoolAdmin, csrfResetRequired, expiresAt. |
+| POST `/api/valoria/school-admin/organizations/{organizationId}/programs/{programId}/curriculum` | Strict existing status/create/publish/adopt/upgrade request. Return only the validated operation result. |
 
-The frontend must retrieve a fresh CSRF token after activation/refresh.
-No actor, issuer, subject, role, database connection or attestation key is
-accepted as trusted browser input. The response never returns an OAuth
-token or administrator-session secret.
+Fetch a fresh CSRF token after activation/refresh. Successful application
+responses are private/no-store JSON. Existing middleware rejection formats
+remain unchanged. No OAuth token, admin secret or digest reaches browser JSON.
 
-Status follows the actual SQL109 schema: an adopted edition's
-`effectiveFrom` may be null. The unused TypeScript adapter's stricter string
-projection is not copied into this Python implementation.
+## S03 database and session contract
 
-## Transaction and session lifecycle
+Use the **same dedicated restricted PostgreSQL login** for issue, resolve,
+execute and revoke, because SQL111 binds the session digest to session_user.
+No separate M01 issuer role or second session schema exists. A 32-byte random
+server-held secret is encrypted in the existing Django session; SHA256 digest
+as lower-case hex is supplied to S03. The full verified issuer/subject is
+retained server-side for exact revocation, including failure compensation.
 
-Each curriculum request uses one separate restricted connection, explicitly
-selects `sumlaude_curriculum_admin_api`, and verifies the real database and
-login privileges. On that same transaction it:
+| Function in sumlaude_auth | Arguments |
+| --- | --- |
+| issue_school_admin_session | issuer, subject, digest, org UUID, program UUID, expiry |
+| resolve_school_admin_session | digest, issuer, subject, org UUID, program UUID |
+| execute_school_admin_curriculum | same scope, action, JSONB payload, proof |
+| revoke_school_admin_session | digest, issuer, subject |
 
-1. Locks the digest-bound administrator session and exact immutable identity
-   link, then calls the existing school-actor locking function.
-2. Signs and executes the appropriate existing SQL110 operation.
-3. Validates the returned projection before it can be disclosed.
-4. Rechecks session expiry/authority after possible advisory or receipt waits.
-5. Commits only after all checks pass.
+BFF selects `sumlaude_curriculum_admin_api` using SET LOCAL ROLE within a
+single READ COMMITTED transaction and checks actual role/login/table/column
+privileges. S03 independently checks role memberships, raw access,
+database/schema privileges and temporary objects. The operation resolves and
+locks the current actor, signs the existing SQL110 proof, calls the SQL111
+gateway, validates its JSON response, rechecks expiry/authority, then commits.
+SQL111 resolves again before/after SQL110. Direct old SQL110 wrapper execution
+is not granted to the dedicated capability. A missing binding is denied.
 
-The SQL candidate rejects shared learner/old-issuer connections, owner
-memberships, combined issuance/execution memberships, raw protected-table
-access, database TEMP, schema CREATE and an existing temporary schema.
-The TEMP denial protects the existing SQL110 search-path boundary without
-amending the already-applied migration.
+The exact five payloads/HMAC scopes match the S03 handoff, including
+deterministic UTF8 changesText, stable create operation ID nonce, and null
+overlay for adoption. No client actor is trusted. The current Python status
+projection accepts nullable effectiveFrom as allowed by SQL109.
 
-All existing BFF session writers use the same Django-row lock when the
-feature is enabled: login, callback, CSRF, age choice, guardian continuation,
-refresh and logout. A waiting request reloads the current session and CSRF
-secret. Actual CSRF and Session middleware response processing completes
-inside that lock. `SESSION_SAVE_EVERY_REQUEST=False` prevents a delayed outer
-middleware save from overwriting newer session state.
+BFF holds the actual Django session row lock across session writers, including
+CSRF/middleware persistence. Old POSTs and delayed GET/outer middleware saves
+cannot restore stale CSRF. Logout, provider rejection, replacement and learner
+admission transitions revoke the admin capability. Before a revocation attempt,
+the local context is explicitly persisted as blocked so an unsuccessful
+revocation cannot allow old admin access through BFF once the product DB
+returns; the exact scope is retained for a retry. If identity DB persistence
+itself fails, the request fails, and independent session expiry still bounds
+the remaining exposure. No guarantee of instantaneous remote IdP revocation
+or cross-database atomic commit is made.
 
-A rejected provider refresh or changed identity revokes the existing product
-capabilities and clears the local identity. Logout also revokes the admin
-capability before flushing. Failed final persistence or outer COMMIT
-compensates newly issued capabilities and discards the success cookie.
+Failed final identity-session save/commit compensates new admin issuance and
+discards the success cookie. Session lifetime remains at most 600 seconds
+and may not outlive the identity deadline or S03 binding expiry.
 
-## Inert SQL and configuration
-
-`services/identity/ops/school_admin_sessions.sql.review` is an additive,
-unregistered installation candidate. It is not automatically run at startup
-or by an existing migration pipeline. Applied migrations108-110 are unchanged
-and must not be replayed. Candidate111 must supply its reviewed five-function
-administrator capability first.
-
-The candidate reuses the existing identity owner/link, adds one private
-FORCE-RLS digest table and one NOLOGIN issuance capability, and defines three
-narrow functions: issue, revoke and lock. It creates no actual login,
-membership, key, identity link, school or student record.
+## Configuration and operation
 
 | Setting | Requirement |
 | --- | --- |
-| `SUMLAUDE_SCHOOL_ADMIN_ENABLED` | Defaults to `0`; only exact `0` or `1`. |
-| `SUMLAUDE_SCHOOL_ADMIN_ISSUER_DSN` | Separate restricted login with only the issuance capability. |
-| `SUMLAUDE_SCHOOL_ADMIN_DSN` | Different restricted login with only the curriculum execution capability. |
-| `SUMLAUDE_SCHOOL_ADMIN_KEY_HEX` | Separate protected 32-byte SQL110 administrator HMAC key; never browser or learner-service data. |
-| Existing `OIDC_ISSUER` | Exact shared production issuer, `https://login.omnilyzer.ai/realms/omnilyzer`, when this feature is enabled. |
+| SUMLAUDE_SCHOOL_ADMIN_ENABLED | Defaults to 0. Exact 0/1 only. |
+| SUMLAUDE_SCHOOL_ADMIN_DSN | One separately provisioned restricted login, not the learner issuer. |
+| SUMLAUDE_SCHOOL_ADMIN_KEY_HEX | Separate 32-byte server-only SQL110 HMAC key; lower-case hex. |
+| OIDC_ISSUER | Exact existing Omnilyzer issuer when enabled. |
 
-There is no environment-secret fallback, shared pool or automatic user grant.
-Current ADR0003's server-held tokens and opaque cookie contract is retained.
-The owner's generic localStorage instruction conflicts with that accepted
-contract; the owner was asked to confirm retaining the existing model.
-This delivery does not authorize or implement a browser-storage migration.
+SQL111 owns schema and privileges; do not install the deleted M01 SQL
+candidate or provision the former M01-specific issuer DSN. S03 DBA/security
+review must accept the actual dedicated login, key custody and adult binding.
+No secrets, login, membership or actual identity have been created.
 
 ## Actual validation
 
-Executed as the existing unprivileged `omnigpt@omnilyzerdev` in an isolated
-worktree. Existing foreign checkout changes were preserved.
+Executed as unprivileged omnigpt on omnilyzerdev, in the existing isolated
+M01 worktree. The previous 15-test integration used the obsolete M01 SQL
+candidate; **the following joined evidence supersedes it**.
 
-| Validation | Observed result |
+| Check | Observed result |
 | --- | --- |
-| Focused current identity regression | **125 tests passed**, including all 19 new browser/input cases and existing OIDC, adult choice, canonical host, formative, reveal and guardian modules. |
-| Disposable PostgreSQL16.15 integration | **15 tests passed, exit0** using actual separate restricted logins, original SQL109/110, real HMAC/receipts, real Django PostgreSQL sessions and actual blocking/rollback behavior. |
-| Product revocation races | Seven distinct row-lock races passed: session, identity link, user, membership, organization, program and legacy multi-role row. |
-| Middleware failures | Actual SQL failure at final save and an actual deferred COMMIT failure both compensated the new capability without delivering a new cookie. |
-| CSRF concurrency | Stale POST and GET waited behind refresh; POST failed, GET used the new secret, and delayed outer middleware did not overwrite later state. |
-| Publication separation | Self-publication failed; a second synthetic administrator published successfully. |
-| Cleanup | Every temporary test cluster and the earlier empty preparation cluster was stopped; test clusters were removed. |
+| Final focused regression | 127/127 passed (21 new browser/input cases plus existing identity/adult/guardian/formative/canonical-host modules). |
+| Real PostgreSQL16.15 joined tests | 17/17 passed, exit0, including all five actions, denied old wrappers, consumed digest, different dedicated login, missing/revoked adult declaration, and transaction/replay/expiry negatives. |
+| Race tests | Actual session/link/user/member/school/program/legacy-role locks and expiry rollback. |
+| Django persistence | Actual real DB final-save and deferred COMMIT failures revoke newly issued admin capability; stale CSRF tests passed. |
+| Local failure behavior | Failed provider-refresh revocation leaves blocked local context; retry logout succeeds once the mocked DB becomes available. |
+| Cleanup | Disposable PG16 cluster stopped and removed. |
 
-The PG harness verifies four full upstream Git blobs before loading its
-fixtures. It reproduces SQL111's five administrator grants, not its unrelated
-learner-preview code. Its learner-issuer prerequisite is an uncalled
-signature/ownership fixture. The OIDC provider and existing learner issuer
-are explicitly mocked for HTTP scenarios. The administrator issuance,
-SQL functions, authority checks, HMAC, receipts, sessions, locks and rollback
-are real.
+M01 harness uses the exact pinned SQL109/110 and **exact administrator block**
+from SQL111 in the existing reduced synthetic schema. It does not substitute
+a rewritten admin resolver. The fixture's legacy shs_app NOLOGIN grants
+are removed to reflect the standalone runtime. The full SQL111 learner-preview
+migration and CURRENT35 production-like chain are S03's separate evidence.
+Keycloak and the old learner issuer are mocked in M01 HTTP scenarios; the
+admin SQL, restrictions, Django sessions, CSRF, locks, effects and rollback
+are real. These are joined synthetic results, not independent acceptance or
+real DEV login/UAT. Prior broad-suite run had two unrelated PermissionErrors
+in unchanged optional offhost-backup CLI tests and one skip; a fully green
+broad suite is not claimed.
 
-This is **reduced synthetic schema evidence**, not real production-schema
-parity, a live provider browser acceptance or an independent human approval.
-
-An exploratory broader identity-suite run reported 313 tests, with 310
-passes, one skip and two environment errors in unchanged optional offhost
-backup CLI tests. Both errors are `PermissionError` when those tests inspect
-the operator laptop's hardcoded `/home/trust/.cache/.../age` path from this
-restricted DEV account. No permission was widened and those tests were not
-silently skipped or changed. The later final focused run above covers all
-affected authentication modules; a fully green broad suite is not claimed.
-
-### Reproduction
-
-With the existing pinned identity requirements installed, run the new
-browser tests from `services/identity`:
+Reproduce using the existing pinned identity requirements and verified
+PostgreSQL16.15 runtime:
 
 ```bash
+# From services/identity:
 python -m unittest discover -s tests -p test_school_admin.py -v
-```
-
-Run actual PostgreSQL validation with the four pinned S03 files present:
-
-```bash
+# From repo root:
 python services/identity/tests/run_school_admin_pg16.py \
   --postgres-bin /absolute/path/to/postgresql/16/bin \
   --source-root /absolute/path/to/pinned/s03-inputs
 ```
 
-The harness requires the approved unprivileged DEV host, PostgreSQL16.15,
-private owned scratch storage and a fresh socket-only cluster. It has no
-connection argument for an existing database and cannot target PROD.
+The harness accepts only the unprivileged DEV hostname and a private fresh
+socket-only cluster. It has no DSN argument targeting existing services.
 
-### Tested executable source hashes
+## Remaining delivery conditions
 
-| File under `services/identity/` | SHA256 |
-| --- | --- |
-| `identity_bff/school_admin.py` | `38bc4190dd47fd96f648866a5608986042343571bc85fb836b42f102da9f167b` |
-| `identity_bff/school_admin_views.py` | `571aa855caf01c58f979b46fbac7affbd67c2ac862c00ec079232bd3625eb0a3` |
-| `identity_bff/views.py` | `75d6a9c7d90ac2317b31586c0a803c8045f89e051918c12629bc67025e541759` |
-| `config/settings.py` | `caf424c294b5cfc727768f4eaaa0a89c7b9b443841adcdbad6e622fae86d00fd` |
-| `config/urls.py` | `86846901c9351b4f2e0e81434d4d3ce7d0a2a3835750e7f5b9a2978072fae744` |
-| `ops/school_admin_sessions.sql.review` | `6ca2b1d5e5e258b0000a1fd42ccd5719960847698c31a37ce540fdceb5c0f0c4` |
-| `tests/run_school_admin_pg16.py` | `69f4aee593a8f0f72ddfe9e95125f9af2827f0ee196af8962423e1b1ef105758` |
+1. Obtain focused independent review of the actual joined M01/S03 changed
+   trust boundary; no self-approval. Reuse unchanged accepted learner evidence.
+2. S03 DBA/QA verifies the actual target schema and restricted login/key
+   provisioning; use existing review and release paths, no parallel schema.
+3. M01 owns safe private DEV activation of the exact accepted sources;
+   S01 owns integration of the browser UI/routing with the documented endpoints.
+   Demonstrate real Keycloak login, administrator authorization, persistence,
+   logout and cross-school denial with an approved adult school administrator.
+4. Obtain explicit exact-scope PROD approval and preserve immutable release,
+   readiness and rollback controls. No source merge or live SQL is authorized
+   solely by this source delivery.
 
-## Remaining live delivery gate
-
-The next concrete deliverable is a reviewed DEV activation of these exact
-sources with the separately authorized database capabilities/key and a real
-approved school-admin identity. The existing Task013/014 release and
-immutable-source controls remain applicable. Existing installed release
-operators, source pins and root-owned paths were not patched.
-
-Before live activation, the accepted authentication-model conflict must be
-resolved, the candidate SQL/actual target schema and least-privileged
-provisioning must receive the applicable independent DBA/security review,
-and the approved existing release path must stage the exact candidate.
-Then verify the real signed-provider browser journey on a reachable private
-DEV URL before any owner-approved promotion of identical signed bytes.
-
-This source change names no invented reviewer or operator and carries no
-authorization to obtain hidden credentials, create real school authority,
-merge protected main, enable a public route, execute privileged SQL or
-promote PROD. M01 owns the remaining integration; no request to another
-unnamed chat replaces that responsibility.
+The general localStorage preference conflicts with the accepted ADR. Preserve
+current login behavior rather than interpreting continuation as permission
+to migrate credential storage. This is not an authentication architecture
+change.

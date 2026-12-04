@@ -2,7 +2,7 @@
 Purpose: Same-origin, session-CSRF-protected school administrator activation and
     curriculum requests through the existing confidential Python OIDC BFF.
 Related: school_admin.py, views.py, config/{settings,urls}.py,
-    ops/school_admin_sessions.sql.review, tests/test_school_admin.py.
+    S03 PR389 SQL111, tests/test_school_admin.py.
 """
 import time
 
@@ -25,7 +25,8 @@ def _failure(status):
 def _principal(request):
     """Use the locked existing OIDC identity without requiring learner admission."""
     if (not settings.SCHOOL_ADMIN_ENABLED
-            or request.sumlaude_origin != settings.PRODUCT_ORIGIN):
+            or request.sumlaude_origin != settings.PRODUCT_ORIGIN
+            or request.session.get("age_choice") in ("under18", "guardian")):
         return None
     return views._identity_active(request)
 
@@ -78,10 +79,7 @@ def activate(request):
     except (DatabaseError, UpdateError):
         return _failure(503)
     try:
-        previous = request.session.get(school_admin.SESSION_KEY)
-        if previous is not None:
-            school_admin.revoke(previous)
-            request.session.pop(school_admin.SESSION_KEY, None)
+        school_admin.revoke_current(request)
         context = school_admin.issue(
             principal, org, program, request.sumlaude_origin,
             request.session["absolute_deadline"])

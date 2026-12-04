@@ -147,10 +147,7 @@ def _active(request):
 
 def _revoke_existing(request):
     """Revoke admin capability and the previously admitted S03 cookie."""
-    context = request.session.get(school_admin.SESSION_KEY)
-    if context is not None:
-        school_admin.revoke(context)
-        request.session.pop(school_admin.SESSION_KEY, None)
+    school_admin.revoke_current(request)
     old_digest = request.session.get("s03_digest")
     if old_digest:
         issuer.revoke(old_digest)
@@ -346,6 +343,10 @@ def age_choice(request):
             return _fail(400)
     except (ValueError, UnicodeError, TypeError):
         return _fail(400)
+    try:
+        school_admin.revoke_current(request)
+    except issuer.AdmissionError:
+        return _fail(503)
     if payload["ageBand"] == "under18":
         if settings.GUARDIAN_EMAIL_ENABLED:
             try:
@@ -418,6 +419,7 @@ def guardian_continue(request):
     try:
         if guardian.state(principal) != "confirmed":
             return _fail(403)
+        school_admin.revoke_current(request)
         old = oidc.unseal(request.session["sealed_tokens"])
         new = oidc.refresh(old["refresh_token"])
         if not new.get("refresh_token"):

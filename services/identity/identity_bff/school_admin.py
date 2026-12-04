@@ -2,8 +2,9 @@
 Purpose: Bind existing confidential OIDC sessions to short-lived school-admin
     capabilities and execute the five existing STR-015 SQL operations atomically.
 Related: school_admin_views.py, views.py, config/settings.py,
-    ops/school_admin_sessions.sql.review, tests/test_school_admin.py,
-    SHSLearningStudio PR389 SQL110/111 and sumlaude-school-admin-api.ts.
+    tests/test_school_admin.py, tests/run_school_admin_pg16.py,
+    SHSLearningStudio PR389 SQL111 (blob 397b2880c3e64944a7779c21b39875351dca09dc).
+S03 owns the only administrator database schema and operation gateway.
 No browser bearer, learner admission, default DB pool or new dependency is used.
 """
 from contextlib import contextmanager
@@ -31,7 +32,6 @@ from . import issuer
 
 # Section: Fixed purpose-specific capabilities and bounded request syntax.
 SESSION_KEY = "school_admin"
-ISSUER_ROLE = "sumlaude_school_admin_issuer"
 ADMIN_ROLE = "sumlaude_curriculum_admin_api"
 MAX_BODY = 262144
 _HEX = re.compile(r"[0-9a-f]{64}\Z")
@@ -256,50 +256,53 @@ def identity_session_lock(view):
     return locked
 
 
-# Section: Dedicated database roles, no shared learner/issuer credentials.
+# Section: One dedicated, session-login-bound S03 capability; no shared credentials.
 _ROLE_CHECK = """
 SELECT current_user, session_user, current_database(),
  (SELECT rolcanlogin OR rolsuper OR rolbypassrls OR rolcreaterole
          OR rolcreatedb OR rolreplication FROM pg_roles WHERE rolname=current_user),
- (SELECT NOT rolcanlogin OR rolsuper OR rolbypassrls OR rolcreaterole
+ (SELECT NOT rolcanlogin OR rolinherit OR rolsuper OR rolbypassrls OR rolcreaterole
          OR rolcreatedb OR rolreplication FROM pg_roles WHERE rolname=session_user),
  EXISTS(SELECT 1 FROM pg_roles r WHERE r.rolname = ANY(%s)
         AND pg_has_role(session_user,r.oid,'MEMBER')),
  EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
         WHERE (n.nspname,c.relname) IN
          (('public','users'),('public','sumlaude_curriculum_api_keys'),
-          ('sumlaude_private','external_identity_links'),
+          ('sumlaude_private','school_admin_identity_links'),
           ('sumlaude_private','school_admin_sessions'))
         AND (has_table_privilege(current_user,c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
-          OR has_table_privilege(session_user,c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')))
+          OR has_table_privilege(session_user,c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+          OR has_any_column_privilege(current_user,c.oid,'SELECT,INSERT,UPDATE,REFERENCES')
+          OR has_any_column_privilege(session_user,c.oid,'SELECT,INSERT,UPDATE,REFERENCES')))
 """
 
 
 @contextmanager
-def _database(role):
-    """Yield one checked connection; commit only after response and expiry checks."""
-    dsn = (settings.SCHOOL_ADMIN_ISSUER_DSN if role == ISSUER_ROLE
-           else settings.SCHOOL_ADMIN_DSN)
-    if not dsn or role not in (ISSUER_ROLE, ADMIN_ROLE):
+def _database():
+    """Reserve one restricted S03 connection and commit only after validation."""
+    dsn = settings.SCHOOL_ADMIN_DSN
+    if not dsn:
         raise AdminUnavailable("dedicated database configuration required")
     forbidden = ["sumlaude_app", "shs_app", "sumlaude_identity_issuer",
-                 "sumlaude_identity_lookup_owner", "sumlaude_scope_owner",
-                 ADMIN_ROLE if role == ISSUER_ROLE else ISSUER_ROLE]
+                 "sumlaude_identity_lookup_owner", "sumlaude_scope_owner"]
     try:
         with psycopg.connect(dsn, connect_timeout=5) as connection:
+            connection.execute("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+            connection.execute("SET LOCAL search_path=pg_catalog,pg_temp")
             connection.execute("SET LOCAL lock_timeout='2s'")
             connection.execute("SET LOCAL statement_timeout='8s'")
             connection.execute("SET LOCAL idle_in_transaction_session_timeout='10s'")
-            # Both role strings are compile-time constants, never request data.
-            connection.execute("SET LOCAL ROLE " + role)
+            connection.execute("SET LOCAL ROLE sumlaude_curriculum_admin_api")
             row = connection.execute(_ROLE_CHECK, (forbidden,)).fetchone()
-            if (not row or row[0] != role or row[2] != "sumlaude_learning"
-                    or not isinstance(row[1], str) or row[1] in forbidden + [role, "postgres"]
+            if (not row or row[0] != ADMIN_ROLE or row[2] != "sumlaude_learning"
+                    or not isinstance(row[1], str) or row[1] in forbidden + [ADMIN_ROLE, "postgres"]
                     or any(value is not False for value in row[3:])):
                 raise AdminUnavailable("database capability denied")
+            # S03's own definer additionally checks exact login membership,
+            # schema/TEMP privileges and actual scope on every entrypoint.
             yield connection
     except psycopg.Error as exc:
-        # Never expose SQL, connection details, principal, proofs or DB messages.
+        # Do not expose connection data, identity, SQL proof or driver errors.
         if exc.sqlstate in ("42501", "P0001", "P0002", "P0003"):
             raise AdminDenied("administrator authority denied") from None
         raise AdminUnavailable("administrator transaction unavailable") from None
@@ -310,9 +313,14 @@ def _principal(principal):
     if (not isinstance(principal, dict) or set(principal) != {"issuer", "sub"}
             or principal["issuer"] != settings.OIDC_ISSUER
             or not isinstance(principal["sub"], str)
-            or not 8 <= len(principal["sub"]) <= 255
+            or not 1 <= len(principal["sub"]) <= 255
             or any(ord(char) < 32 or ord(char) == 127 for char in principal["sub"])):
         raise AdminDenied("verified identity required")
+    try:
+        if len(principal["sub"].encode("utf-8")) > 255:
+            raise AdminDenied("verified identity required")
+    except UnicodeError:
+        raise AdminDenied("verified identity required") from None
     return principal["issuer"], principal["sub"]
 
 
@@ -329,35 +337,53 @@ def issue(principal, organization_id, program_id, origin, absolute_deadline):
     secret = secrets.token_hex(32)
     digest = hashlib.sha256(secret.encode("ascii")).hexdigest()
     sealed = Fernet(settings.TOKEN_FERNET_KEY).encrypt(secret.encode("ascii")).decode("ascii")
-    with _database(ISSUER_ROLE) as connection:
+    with _database() as connection:
         row = connection.execute(
-            "SELECT sumlaude_auth.issue_school_admin_session(%s,%s,%s,%s::uuid,%s::uuid,%s,%s)",
-            (iss, sub, bytes.fromhex(digest), org, program, origin,
+            "SELECT sumlaude_auth.issue_school_admin_session(%s,%s,%s,%s::uuid,%s::uuid,%s)",
+            (iss, sub, digest, org, program,
              datetime.fromtimestamp(expires, timezone.utc))).fetchone()
-        if not row or row[0] is not True:
-            raise AdminDenied("administrator session denied")
+        if row is None or len(row) != 1:
+            raise AdminUnavailable("administrator session unconfirmed")
     return {"digest": digest, "sealed_secret": sealed,
+            "principal": {"issuer": iss, "sub": sub},
             "organization_id": org, "program_id": program,
             "origin": origin, "expires_at": expires}
 
 
 def revoke(context):
-    """Revoke the stored capability before logout/replacement; retry idempotently."""
+    """Revoke the exact server-held identity/digest using the same dedicated login."""
     digest = context.get("digest") if isinstance(context, dict) else None
     if not isinstance(digest, str) or not _HEX.fullmatch(digest):
         raise AdminUnavailable("invalid administrator session state")
-    with _database(ISSUER_ROLE) as connection:
+    iss, sub = _principal(context.get("principal"))
+    with _database() as connection:
         row = connection.execute(
-            "SELECT sumlaude_auth.revoke_school_admin_session(%s)",
-            (bytes.fromhex(digest),)).fetchone()
-        if not row or type(row[0]) is not bool:
+            "SELECT sumlaude_auth.revoke_school_admin_session(%s,%s,%s)",
+            (digest, iss, sub)).fetchone()
+        if row is None or len(row) != 1:
             raise AdminUnavailable("administrator revocation unconfirmed")
+
+
+def revoke_current(request):
+    """Deny local use before revocation; preserve exact context for a retry."""
+    context = request.session.get(SESSION_KEY)
+    if context is None:
+        return
+    if not isinstance(context, dict):
+        raise AdminUnavailable("invalid administrator session state")
+    # The session-row lock is held by the view. A returned 503 must not leave
+    # the old capability usable after the product database becomes reachable.
+    # Explicit persistence also preserves the marker on an error response.
+    request.session[SESSION_KEY] = {**context, "blocked": True}
+    request.session.save()
+    revoke(context)
+    request.session.pop(SESSION_KEY, None)
 
 
 def _session(context, organization_id, program_id, origin):
     """Unseal and bind the server-held capability before the database recheck."""
     try:
-        if (not isinstance(context, dict)
+        if (not isinstance(context, dict) or context.get("blocked", False) is not False
                 or context["organization_id"] != organization_id
                 or context["program_id"] != program_id
                 or context["origin"] != origin or origin != settings.PRODUCT_ORIGIN
@@ -370,7 +396,7 @@ def _session(context, organization_id, program_id, origin):
         if (not _HEX.fullmatch(secret) or not _HEX.fullmatch(digest)
                 or not hmac.compare_digest(hashlib.sha256(secret.encode("ascii")).hexdigest(), digest)):
             raise AdminDenied("administrator session unavailable")
-        return bytes.fromhex(digest)
+        return digest
     except (KeyError, TypeError, ValueError, UnicodeError, InvalidToken, AttributeError):
         raise AdminDenied("administrator session unavailable") from None
 
@@ -385,35 +411,32 @@ def _proof(action, actor, parts, key, nonce=None):
 
 
 def _operation(action, actor, org, program, key):
-    """Map the existing strict five-action contract to parameterized SQL110 calls."""
+    """Construct S03 SQL111's exact payload and existing SQL110 HMAC proof."""
     name = action["action"]
-    prefix = [actor, org, program]
     parts = [org, program]
+    nonce = None
     if name == "status":
-        return ("SELECT public.sumlaude_curriculum_api_school_status(%s,%s::uuid,%s::uuid,%s)",
-                prefix + [_proof(name, actor, parts, key)])
-    if name == "create":
+        payload = {}
+    elif name == "create":
         body = json.dumps(action["changes"], ensure_ascii=False, separators=(",", ":"))
+        payload = {"editionId": action["editionId"], "changesText": body}
         parts += [action["editionId"], hashlib.sha256(body.encode("utf-8")).hexdigest()]
-        proof = _proof(name, actor, parts, key, action["operationId"].replace("-", ""))
-        return ("SELECT public.sumlaude_curriculum_api_create_overlay(%s,%s::uuid,%s::uuid,%s::uuid,%s::text,%s)",
-                prefix + [action["editionId"], body, proof])
-    if name == "publish":
+        nonce = action["operationId"].replace("-", "")
+    elif name == "publish":
+        payload = {field: action[field] for field in ("overlayId", "sourceSha256", "evidenceRef")}
         parts += [action["overlayId"], action["sourceSha256"],
                   hashlib.sha256(action["evidenceRef"].encode("utf-8")).hexdigest()]
-        return ("SELECT public.sumlaude_curriculum_api_publish_overlay(%s,%s::uuid,%s::uuid,%s::uuid,%s,%s,%s)",
-                prefix + [action["overlayId"], action["sourceSha256"], action["evidenceRef"],
-                          _proof(name, actor, parts, key)])
-    if name == "adopt":
+    elif name == "adopt":
         overlay = action.get("overlayId")
+        payload = {"editionId": action["editionId"], "overlayId": overlay,
+                   "operationId": action["operationId"]}
         parts += [action["editionId"], overlay or "-", action["operationId"]]
-        return ("SELECT public.sumlaude_curriculum_api_adopt(%s,%s::uuid,%s::uuid,%s::uuid,%s::uuid,%s::uuid,%s)",
-                prefix + [action["editionId"], overlay, action["operationId"],
-                          _proof(name, actor, parts, key)])
-    parts += [action["enrollmentId"], action["operationId"]]
-    return ("SELECT public.sumlaude_curriculum_api_upgrade(%s,%s::uuid,%s::uuid,%s::uuid,%s::uuid,%s)",
-            prefix + [action["enrollmentId"], action["operationId"],
-                      _proof(name, actor, parts, key)])
+    elif name == "upgrade":
+        payload = {field: action[field] for field in ("enrollmentId", "operationId")}
+        parts += [action["enrollmentId"], action["operationId"]]
+    else:
+        raise AdminInputError("invalid action")
+    return payload, _proof(name, actor, parts, key, nonce)
 
 
 # Section: Validate all trusted DB output before commit or browser disclosure.
@@ -471,26 +494,31 @@ def execute(principal, context, organization_id, program_id, origin, request):
     iss, sub = _principal(principal)
     org, program = _uuid(organization_id), _uuid(program_id)
     digest = _session(context, org, program, origin)
+    if context.get("principal") != principal:
+        raise AdminDenied("administrator identity changed")
     action = validate_request(request)
     key = settings.SCHOOL_ADMIN_ATTESTATION_KEY
     if not isinstance(key, bytes) or len(key) != 32:
         raise AdminUnavailable("dedicated attestation key required")
-    lock_sql = "SELECT sumlaude_auth.lock_school_admin_session(%s,%s,%s,%s::uuid,%s::uuid,%s)"
-    scope = (iss, sub, digest, org, program, origin)
-    with _database(ADMIN_ROLE) as connection:
+    lock_sql = "SELECT sumlaude_auth.resolve_school_admin_session(%s,%s,%s,%s::uuid,%s::uuid)"
+    scope = (digest, iss, sub, org, program)
+    with _database() as connection:
         locked = connection.execute(lock_sql, scope).fetchone()
         if not locked or type(locked[0]) is not int or not 1 <= locked[0] <= 2147483647:
             raise AdminDenied("administrator binding required")
         actor = locked[0]
-        sql, parameters = _operation(action, actor, org, program, key)
-        row = connection.execute(sql, parameters).fetchone()
+        payload, proof = _operation(action, actor, org, program, key)
+        row = connection.execute(
+            "SELECT sumlaude_auth.execute_school_admin_curriculum(%s,%s,%s,%s::uuid,%s::uuid,%s,%s::jsonb,%s)",
+            (*scope, action["action"], json.dumps(payload, ensure_ascii=False, separators=(",", ":")), proof),
+        ).fetchone()
         try:
             if not row or len(row) != 1:
                 raise AdminInputError("invalid response")
             if action["action"] == "status":
                 result = _status(row[0])
             else:
-                identifier = _uuid(str(row[0]))
+                identifier = _uuid(row[0])
                 name = action["action"]
                 result = ({"adoptionId": identifier, "status": "explicitly_upgraded"}
                           if name == "upgrade" else
