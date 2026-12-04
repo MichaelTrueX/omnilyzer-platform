@@ -12,8 +12,11 @@ Related: services/identity/identity_bff/{school_admin,school_admin_views,views}.
 
 ## Current result, 4 December 2026
 
-**Joined source implementation and synthetic PostgreSQL/Django validation
-complete. Default OFF. No live feature activation or real school provisioning.**
+**Joined BFF source and synthetic PostgreSQL/Django validation complete.
+S03 Phase A restricted unbound DEV transport is now installed and verified.
+Provider qualification remains HOLD. BFF and school administration remain
+inactive, with no real school provisioning.** See the current final section;
+earlier target plans below are historical.
 
 M01 owns the existing confidential Python BFF integration; S03 owns the
 database implementation in [PR389](https://github.com/MichaelTrueX/SHSLearningStudio/pull/389).
@@ -412,3 +415,88 @@ BFF implementation remains unchanged. The provider candidate is
 retained in the existing draft PR as source development only. Obtain
 legitimate actual provider qualification and separate review before
 any activation authorization; do not bypass the denied execution.
+
+
+## Installed Phase A and private BFF service candidate - 4 December 2026
+
+[S03 Phase A actual owner execution and readback](https://github.com/MichaelTrueX/SHSLearningStudio/pull/389#issuecomment-7403524765)
+supersedes the transport plans above. S03 HEAD
+7183de7b8202ff8d0d37c7a27e516aa1e511aa31 and corrected operator SHA256
+b95580210a09e10603559ea54366a263b10daf2b76d91cb19f3a49fef11fee09.
+The owner completed the reviewed resume operation after the original
+Docker default false/null representation mismatch, without replaying
+the SQL attempt. S03 verified exact schema, restricted role, one HMAC
+row, no users/bindings/sessions, original volume and socket custody.
+No repeat approval or operation for 108/116/117 or Phase A.
+
+M01 actual metadata-only verification on truexdevelopment, processes
+2078355 and 2078415: service account sumlaude-school-admin-dev UID/GID
+60017, only its own group, nologin, /nonexistent home; root-owned mode0700
+/etc and /var/lib dedicated directories; /run socket directory mode02710
+UID70/GID60017. The unprivileged operator cannot stat the protected socket
+entry; that permission denial is expected, not evidence of a missing socket.
+No credential or root-only receipt values were read. The original exact
+container is stopped, replacement 067d6e174ee92d21c90bc9f42057002c8505cddd278d7a9a552ba6ea2eba051d
+running, both restart=no, network none and zero published ports.
+Host PostgreSQL loopback5432 remains present. BFF service not found/inactive,
+protected /opt runtime absent and Keycloak project stopped.
+
+The inactive source template
+services/identity/sumlaude-school-admin-dev.service.review connects that
+actual Phase A service identity to the existing tested BFF application
+commit eacd4d33f7c0a2387aaa840a88b3c513d88e5c74. The application bytes
+are unchanged. The unit must NOT execute from the operator's private
+staging directory or with the operator's Docker/sudo group privileges.
+Its future reviewed root-owned immutable release path is
+/opt/sumlaude-school-admin-dev/releases/eacd4d33f7c0a2387aaa840a88b3c513d88e5c74;
+the existing user-owned runtime is only an inactive candidate. At deployment,
+verify a root-controlled exact source/runtime manifest, rebuild the pinned
+venv at the final path, and never execute a mutable user-owned environment
+as root. Neither root installation nor session DB provisioning is part
+of this source increment.
+
+Systemd must consume S03's existing root-only db.env directly, retaining its
+exact SUMLAUDE_SCHOOL_ADMIN_DSN and SUMLAUDE_SCHOOL_ADMIN_KEY_HEX entries.
+Do not copy or disclose that file. Future separately reviewed root-only
+identity.env supplies only DJANGO_SECRET_KEY, TOKEN_FERNET_KEY,
+IDENTITY_PG_DATABASE, IDENTITY_PG_USER, IDENTITY_PG_PASSWORD,
+IDENTITY_PG_HOST, IDENTITY_PG_PORT for the exact dedicated session store;
+oidc.env supplies only OIDC_CLIENT_SECRET for the dedicated verified DEV
+client. Fixed module/host/origin/issuer and route scope remain in source.
+Environment files are mandatory, with exact key allowlists at eventual
+installation. The unit checks the effective settings module, requires
+Phase A verification markers, no recovery marker, socket and separate
+owner-approved-go marker; these file checks alone are not authorization
+or verification of receipt contents. The final reviewed local operator
+must check actual Phase A/Phase B/provider evidence, all credential custody
+and TLS/proxy configuration before creating any activation marker.
+
+The existing loopback Gunicorn, Django checks, read-only service sandbox
+and disabled access logging pattern are reused. No sudo, Docker access,
+public listener, automatic service restart or boot activation. Restart=no
+is deliberate because the current DEV socket is ephemeral and the S03
+replacement also requires explicit controlled restart. No new provider,
+framework, product database, dependency or public ingress is introduced.
+
+Developer validation: five focused private DEV tests (one new unit
+contract test plus the existing four) PASS, process1990668 exit0.
+Systemd255 syntax validation process2083191 exit0 used the exact unit
+with only the future executable and working directory paths replaced
+by the existing staged runtime paths. No manager load/start was attempted.
+This is source-level syntax, not installed runtime or independent release
+acceptance. Unit SHA256
+d94a78cfd8642bbf490dca7ef23cd204574d4ceabf5bc57532de25cab21ce48d.
+The new template has not received independent final deployment review.
+Existing 134/17 application test evidence is retained without a full
+rerun for this config-only delta.
+
+The earlier provider candidate's five fixes have a separate bounded
+Codex static SOURCE REVIEW PASS (PR320 comment7402706865), but actual
+provider qualification did not run after execution denial. Preserve the
+hard-disabled provider apply and never bypass that denial. No legitimate
+actual-provider QA evidence or assigned authorized execution operator is
+available to this chat. Required next: actual source-bound provider QA
+evidence; then complete the private verified synthetic identities and
+S03 Phase B, reviewed session-store and TLS/runtime activation, and the
+joined browser acceptance. No new service, credentials, binding, user,
+route or PROD change performed by M01.

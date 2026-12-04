@@ -136,6 +136,40 @@ class PrivateSchoolAdminConfigurationTests(unittest.TestCase):
         return subprocess.run([sys.executable,"-c",code],cwd=ROOT,env=env,
                               text=True,capture_output=True,timeout=15)
 
+    def test_inactive_service_consumes_exact_phase_a_boundary(self):
+        """The proposed unit uses only the installed S03 identity and pinned app."""
+        unit=(ROOT/"sumlaude-school-admin-dev.service.review").read_text()
+        directives=[line for line in unit.splitlines()
+                    if line and not line.startswith("#")]
+        release="/opt/sumlaude-school-admin-dev/releases/eacd4d33f7c0a2387aaa840a88b3c513d88e5c74"
+        for value in (
+                "AssertHost=truexdevelopment",
+                "AssertPathExists=/var/lib/sumlaude-school-admin-dev/verified",
+                "AssertPathExists=/var/lib/sumlaude-school-admin-dev/resume-verified",
+                "AssertPathExists=!/var/lib/sumlaude-school-admin-dev/recovered",
+                "AssertPathExists=/run/sumlaude-school-admin-dev/.s.PGSQL.5432",
+                "AssertPathExists=/etc/sumlaude-school-admin-dev/owner-approved-go",
+                "User=sumlaude-school-admin-dev",
+                "Group=sumlaude-school-admin-dev",
+                "WorkingDirectory="+release+"/services/identity",
+                "Environment=DJANGO_SETTINGS_MODULE="+MODULE,
+                "Environment=PRODUCT_ORIGIN="+ORIGIN,
+                "Environment=OIDC_ISSUER="+ISSUER,
+                "Restart=no", "NoNewPrivileges=yes", "ProtectHome=yes",
+                "ProtectSystem=strict", "CapabilityBoundingSet=", "AmbientCapabilities="):
+            self.assertIn(value,directives)
+        self.assertEqual([line for line in directives if line.startswith("EnvironmentFile=")],[
+            "EnvironmentFile=/etc/sumlaude-school-admin-dev/db.env",
+            "EnvironmentFile=/etc/sumlaude-school-admin-dev/identity.env",
+            "EnvironmentFile=/etc/sumlaude-school-admin-dev/oidc.env"])
+        starts=[line for line in directives if line.startswith("ExecStart=")]
+        self.assertEqual(len(starts),1)
+        self.assertTrue(starts[0].startswith("ExecStart="+release+"/.venv/bin/python -m gunicorn "))
+        self.assertIn("--bind 127.0.0.1:18740 ",starts[0])
+        self.assertNotIn("--access-logfile",starts[0])
+        self.assertNotIn("[Install]",directives)
+        self.assertFalse(any("sudo " in line or "docker exec" in line for line in directives))
+
     def test_private_dev_exact_browser_contract(self):
         """Actual route resolution, origin, cookies and CSRF remain private."""
         result=self.run_config(body=BROWSER)

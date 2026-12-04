@@ -1,0 +1,80 @@
+# File: services/identity/sumlaude-school-admin-dev.service.review
+# Purpose: Inactive source template for the existing BFF on the isolated
+# truexdevelopment QA host, consuming S03's installed Phase A socket.
+# Related: config/school_admin_dev_settings.py, config/school_admin_dev_urls.py,
+# identity_bff/school_admin.py, omnilyzer-identity.service,
+# tests/test_school_admin_dev.py, S03 PR389 Phase A receipt.
+# This file is not an installer or permission to activate. The actual
+# provider qualification, Phase B, identity store and TLS are outstanding.
+
+[Unit]
+# Section 1: Exact private host and completed Phase A, no reboot activation.
+Description=Sumlaude private DEV school administration BFF (review candidate)
+After=network-online.target postgresql.service
+Wants=network-online.target
+AssertHost=truexdevelopment
+AssertPathExists=/var/lib/sumlaude-school-admin-dev/verified
+AssertPathExists=/var/lib/sumlaude-school-admin-dev/resume-verified
+AssertPathExists=!/var/lib/sumlaude-school-admin-dev/recovered
+AssertPathExists=/run/sumlaude-school-admin-dev/.s.PGSQL.5432
+# Created only by a separately reviewed local operator after actual provider
+# qualification, verified Phase B and exact DEV activation authorization.
+AssertPathExists=/etc/sumlaude-school-admin-dev/owner-approved-go
+
+[Service]
+# Section 2: The installed S03 nonroot account has no sudo/Docker membership.
+Type=simple
+User=sumlaude-school-admin-dev
+Group=sumlaude-school-admin-dev
+WorkingDirectory=/opt/sumlaude-school-admin-dev/releases/eacd4d33f7c0a2387aaa840a88b3c513d88e5c74/services/identity
+UMask=0077
+# Section 3: Systemd reads root-only environment files. Existing S03 db.env
+# is the only source of its DSN/HMAC pair. Never copy it to the code tree.
+EnvironmentFile=/etc/sumlaude-school-admin-dev/db.env
+EnvironmentFile=/etc/sumlaude-school-admin-dev/identity.env
+EnvironmentFile=/etc/sumlaude-school-admin-dev/oidc.env
+Environment=DJANGO_SETTINGS_MODULE=config.school_admin_dev_settings
+Environment=SUMLAUDE_SCHOOL_ADMIN_PRIVATE_DEV_APPROVED=1
+Environment=SUMLAUDE_SCHOOL_ADMIN_ENABLED=1
+Environment=SUMLAUDE_CANONICAL_AUTH_ENABLED=0
+Environment=SUMLAUDE_GUARDIAN_EMAIL_ENABLED=0
+Environment="SUMLAUDE_ISSUER_DSN=dbname=disabled_admin_dev_learner"
+Environment=PRODUCT_ORIGIN=https://school-admin-dev.localhost:18444
+Environment=OIDC_ISSUER=https://truexdevelopment.tail52e570.ts.net/realms/omnilyzer-dev
+Environment=OIDC_CLIENT_ID=sumlaude-school-admin-dev
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=PYTHONNOUSERSITE=1
+UnsetEnvironment=PYTHONPATH PYTHONHOME PYTHONSTARTUP GUNICORN_CMD_ARGS LD_PRELOAD LD_LIBRARY_PATH
+# EnvironmentFile values have priority over Environment. Require the actual
+# selected settings module; remaining scope checks are in the tested module.
+ExecStartPre=/usr/bin/test "${DJANGO_SETTINGS_MODULE}" = config.school_admin_dev_settings
+ExecStartPre=/opt/sumlaude-school-admin-dev/releases/eacd4d33f7c0a2387aaa840a88b3c513d88e5c74/.venv/bin/python manage.py check --deploy
+# Section 4: Use only the previously tested application commit. Bind loopback,
+# with access logging disabled by default; no callback query logging.
+ExecStart=/opt/sumlaude-school-admin-dev/releases/eacd4d33f7c0a2387aaa840a88b3c513d88e5c74/.venv/bin/python -m gunicorn --bind 127.0.0.1:18740 --workers 2 --timeout 30 --graceful-timeout 15 config.wsgi:application
+# No automatic restart: S03 Phase A deliberately uses restart=no and an
+# ephemeral /run socket. Do not enable an automatic boot dependency.
+Restart=no
+TimeoutStartSec=45
+TimeoutStopSec=30
+KillSignal=SIGTERM
+
+# Section 5: Reuse the existing BFF's least-privilege service sandbox.
+# Only local PostgreSQL, the S03 Unix socket and approved HTTPS are needed.
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+InaccessiblePaths=-/run/docker.sock
+CapabilityBoundingSet=
+AmbientCapabilities=
+LimitNOFILE=8192
+
+# No [Install] section. This is an inactive, manually controlled QA template.
