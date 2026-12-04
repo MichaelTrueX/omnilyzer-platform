@@ -13,7 +13,9 @@ Run with the identity requirements installed:
         --source-root /absolute/pinned/SHSLearningStudio/source
 
 Only an unprivileged omnilyzerdev process may start this harness. It creates
-and removes its own socket-only cluster inside this checkout's .qa directory.
+and removes its own private cluster inside this checkout's .qa directory.
+Only the session-store qualification additionally binds a disposable IPv4
+loopback socket for the restricted SCRAM role.
 Existing databases, host services and protected S03 operator scripts are unused.
 """
 from contextlib import contextmanager
@@ -40,6 +42,7 @@ import uuid
 
 import psycopg
 from psycopg.conninfo import make_conninfo
+from psycopg import sql as pgsql
 from cryptography.fernet import Fernet
 
 # Section: Exact upstream bytes and synthetic identities used by this test only.
@@ -72,6 +75,18 @@ WRAPPERS = (
     "public.sumlaude_curriculum_api_adopt(integer,uuid,uuid,uuid,uuid,uuid,text)",
     "public.sumlaude_curriculum_api_upgrade(integer,uuid,uuid,uuid,uuid,text)",
 )
+# Section: Exact private session-store access contract for disposable QA.
+# The real host HBA still requires owner/DBA review and separate approval.
+SESSION_STORE_NAME = "m01_school_admin_dev_identity"
+SESSION_STORE_HBA = (
+    f"local all {SESSION_STORE_NAME} reject\n"
+    f"local replication {SESSION_STORE_NAME} reject\n"
+    f"host {SESSION_STORE_NAME} {SESSION_STORE_NAME} 127.0.0.1/32 scram-sha-256\n"
+    f"host all {SESSION_STORE_NAME} 0.0.0.0/0 reject\n"
+    f"host all {SESSION_STORE_NAME} ::/0 reject\n"
+    f"host replication {SESSION_STORE_NAME} 0.0.0.0/0 reject\n"
+    f"host replication {SESSION_STORE_NAME} ::/0 reject\n"
+)
 admin = None
 settings = None
 override_settings = None
@@ -99,8 +114,8 @@ def checked_sources(root):
 
 
 @contextmanager
-def cluster(pg_bin):
-    """Track the exact private postmaster, verify its socket and cleanly stop it."""
+def cluster(pg_bin, *, session_store_tcp=False):
+    """Track the exact disposable postmaster, with loopback only for session QA."""
     if os.getuid() == 0 or socket.gethostname().split(".")[0] != "omnilyzerdev":
         raise RuntimeError("Only unprivileged authorized omnilyzerdev source QA is allowed")
     # Never allow inherited libpq settings to redirect disposable test writes.
@@ -129,12 +144,35 @@ def cluster(pg_bin):
         if len(str(sock).encode()) + 16 >= 108:
             raise RuntimeError("Unix socket path is too long")
         port = 50000 + secrets.randbelow(10000)
+        listen = ""
+        if session_store_tcp:
+            # Reserve a local ephemeral candidate. PostgreSQL itself refuses
+            # an unavailable binding; private-socket identity checks below
+            # precede every TCP probe. Never choose the live port 5432.
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+                probe.bind(("127.0.0.1", 0))
+                port = probe.getsockname()[1]
+            if port == 5432:
+                raise RuntimeError("Disposable TCP port overlaps host database")
+            listen = "127.0.0.1"
         command([str(pg_bin / "initdb"), "-D", str(data), "-U", "postgres",
                  "--auth-local=trust", "--auth-host=reject", "--no-locale", "--encoding=UTF8"])
+        if session_store_tcp:
+            # Deliberately allow normal loopback SCRAM for an unrelated
+            # synthetic login after the exact role-specific guard. This
+            # proves cross-database denial is not merely a blanket rejection.
+            hba = data / "pg_hba.conf"
+            hba.write_text(SESSION_STORE_HBA +
+                           "host all all 127.0.0.1/32 scram-sha-256\n" +
+                           hba.read_text())
         with (data / "postgresql.conf").open("a") as stream:
-            stream.write("\nlisten_addresses=''\nunix_socket_permissions=0700\n"
+            stream.write(f"\nlisten_addresses='{listen}'\nunix_socket_permissions=0700\n"
                          f"unix_socket_directories='{sock}'\nport={port}\n"
                          "max_connections=30\nshared_buffers='16MB'\nlog_min_messages=warning\n")
+            if session_store_tcp:
+                stream.write("password_encryption='scram-sha-256'\n"
+                             "log_statement='none'\nlog_min_error_statement=panic\n"
+                             "log_parameter_max_length=0\nlog_parameter_max_length_on_error=0\n")
         # Retain the launched process even if readiness never succeeds.
         with (root / "server.log").open("wb") as log:
             process = subprocess.Popen([str(pg_bin / "postgres"), "-D", str(data)],
@@ -153,14 +191,16 @@ def cluster(pg_bin):
         if not ready:
             raise RuntimeError("Disposable PostgreSQL readiness timeout")
         runtime = Runtime(root, pg_bin, sock, port)
+        runtime.session_store_tcp = session_store_tcp
         with psycopg.connect(runtime.dsn("postgres", "postgres"), autocommit=True) as db:
             if db.execute("SELECT inet_server_addr() IS NULL, current_setting('data_directory'), "
                           "current_setting('port'), current_setting('listen_addresses')").fetchone() != (
-                              True, str(data), str(port), ""):
+                              True, str(data), str(port), listen):
                 raise RuntimeError("Unexpected disposable database transport or identity")
             db.execute("CREATE DATABASE sumlaude_learning")
             db.execute("CREATE DATABASE m01_identity")
-        print("POSTGRES", "16.15", "socket-only", "uid=" + str(os.getuid()), flush=True)
+        print("POSTGRES", "16.15", "private-loopback" if session_store_tcp else "socket-only",
+              "uid=" + str(os.getuid()), flush=True)
         yield runtime
         cleanup = runtime.tests_passed
     finally:
@@ -1034,19 +1074,69 @@ class SchoolAdminPostgresTests(unittest.TestCase):
 
 
 # Section: Qualify the actual Django session migration footprint independently.
-# No S03 data or provider call is needed. The cluster helper remains socket-only.
+# No S03 data or provider call is needed. Only the private fixture uses TCP.
 def qualify_session_store(runtime):
-    """Prove the dedicated session DB can use real migrations and only session DML.
+    """Qualify real migrations, role-scoped SCRAM and session-only runtime DML.
 
-    The fixture uses its existing private owner-only Unix socket/trust auth.
-    This is deliberately not a claim of the future host's TCP/SCRAM or HBA
-    qualification. Do not call this helper on the persistent DEV database.
+    DBA setup uses the fixture's private owner-only Unix socket. The dedicated
+    runtime role must use the exact loopback DB and SCRAM password. This does
+    not qualify the actual host HBA, and never accesses persistent DEV.
     """
-    name = "m01_school_admin_dev_identity"
+    if not getattr(runtime, "session_store_tcp", False):
+        raise RuntimeError("Dedicated disposable session-store TCP fixture required")
+    name = SESSION_STORE_NAME
+    password = secrets.token_urlsafe(48)
+    control_password = secrets.token_urlsafe(48)
     runtime.sql("CREATE DATABASE " + name + " OWNER postgres ENCODING 'UTF8' TEMPLATE template0",
                 database="postgres")
-    runtime.sql("CREATE ROLE " + name + " LOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS "
-                "NOCREATEDB NOCREATEROLE NOREPLICATION", database="postgres")
+    # The two passwords are freshly generated test values, never argv or
+    # output. Compose SQL with psycopg's identifier/literal quoting only.
+    control = "m01_session_unrelated_qa"
+    with psycopg.connect(runtime.dsn("postgres", "postgres"), autocommit=True) as owner:
+        for login, value in ((name, password), (control, control_password)):
+            owner.execute(pgsql.SQL(
+                "CREATE ROLE {} LOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS "
+                "NOCREATEDB NOCREATEROLE NOREPLICATION PASSWORD {}"
+            ).format(pgsql.Identifier(login), pgsql.Literal(value)))
+        evidence = owner.execute(
+            "SELECT count(*) FROM pg_authid WHERE rolname IN (%s,%s) "
+            "AND rolpassword LIKE 'SCRAM-SHA-256$%%'", (name, control)).fetchone()
+        if evidence != (2,):
+            raise AssertionError("Fixture runtime SCRAM verifier not established")
+        if owner.execute("SELECT count(*) FROM pg_hba_file_rules WHERE error IS NOT NULL").fetchone() != (0,):
+            raise AssertionError("Fixture HBA parse failed")
+        start_time = owner.execute("SELECT pg_postmaster_start_time()").fetchone()[0]
+
+    def tcp(login, database, value):
+        """Use only the already verified disposable postmaster's loopback port."""
+        return make_conninfo(host="127.0.0.1", port=runtime.port, dbname=database,
+                             user=login, password=value, connect_timeout=5,
+                             sslmode="disable", gssencmode="disable")
+
+    def denied(dsn, expected):
+        """Require an authentication/HBA rejection, not a connection timeout."""
+        try:
+            with psycopg.connect(dsn, autocommit=True):
+                pass
+        except psycopg.OperationalError as exc:
+            if expected not in str(exc):
+                raise AssertionError("Unexpected fixture connection denial category") from None
+            return
+        raise AssertionError("Forbidden fixture connection succeeded")
+
+    # Check a generic fallback connection on this fixture, and confirm PUBLIC
+    # CONNECT still exists on the unrelated database. Role-specific denial
+    # must override it without disabling other roles.
+    with psycopg.connect(tcp(control, "postgres", control_password), autocommit=True) as db:
+        if db.execute("SELECT current_user,pg_postmaster_start_time(),"
+                      "has_database_privilege(%s,'postgres','CONNECT')",
+                      (name,)).fetchone() != (control, start_time, True):
+            raise AssertionError("Unrelated SCRAM control or PUBLIC CONNECT fixture drift")
+    denied(tcp(name, name, secrets.token_urlsafe(48)), "password authentication failed")
+    denied(tcp(name, "postgres", password), "pg_hba.conf rejects connection")
+    denied(make_conninfo(runtime.dsn(name, name), password=password),
+           "pg_hba.conf rejects connection")
+    print("M01_DISPOSABLE_SCRAM_WRONG_PASSWORD_CROSS_DB_SOCKET_DENIAL_PASS", flush=True)
     # The migration process is the fixture owner, never the runtime login.
     # Use the existing common settings/migration apps with all feature flags OFF.
     # A nonresolving fixture issuer ensures this is not a provider test.
@@ -1097,9 +1187,13 @@ def qualify_session_store(runtime):
         "FROM pg_roles r WHERE rolname=%s", (name,), database=name)
     if role != [(True, False, False, False, False, False, False, False)]:
         raise AssertionError("Session-only runtime role flags/membership drift")
-    with psycopg.connect(runtime.dsn(name, name), autocommit=True) as db:
+    with psycopg.connect(tcp(name, name, password), autocommit=True) as db:
+        if db.execute("SELECT current_database(),host(inet_server_addr()),"
+                      "inet_server_port(),pg_postmaster_start_time()").fetchone() != (
+                          name, "127.0.0.1", runtime.port, start_time):
+            raise AssertionError("Unexpected authenticated fixture TCP identity")
         proof = db.execute(
-            "SELECT current_user,inet_server_addr() IS NULL,"
+            "SELECT current_user,inet_server_addr() IS NOT NULL,"
             "has_database_privilege(current_user,current_database(),'CONNECT'),"
             "has_database_privilege(current_user,current_database(),'CREATE,TEMPORARY'),"
             "has_schema_privilege(current_user,'public','USAGE'),"
@@ -1131,6 +1225,8 @@ def qualify_session_store(runtime):
     # Exercise the original Django backend and actual Fernet envelope with a
     # fresh runtime process. Only synthetic strings are ever stored or read.
     env["IDENTITY_PG_USER"] = name
+    env["IDENTITY_PG_HOST"] = "127.0.0.1"
+    env["IDENTITY_PG_PASSWORD"] = password
     script = r"""
 import django
 django.setup()
@@ -1178,7 +1274,11 @@ print("M01_REAL_DJANGO_SESSION_ENCRYPTION_PERSIST_ROTATE_DELETE_PASS")
     # No claim of global database isolation from grants on this one DB:
     # other databases can retain PUBLIC CONNECT. The final owner operation
     # must verify a database/role-specific pg_hba boundary on the real host.
-    print("M01_HOST_TCP_SCRAM_AND_CROSS_DATABASE_HBA_NOT_QUALIFIED", flush=True)
+    if any(value.encode("ascii") in (runtime.root / "server.log").read_bytes()
+           for value in (password, control_password)):
+        raise AssertionError("Synthetic credential in fixture server log")
+    print("M01_DISPOSABLE_SESSION_STORE_SECRET_LOG_CHECK_PASS", flush=True)
+    print("M01_ACTUAL_HOST_HBA_AND_INSTALLATION_NOT_QUALIFIED", flush=True)
     runtime.tests_passed = True
 
 
@@ -1194,7 +1294,7 @@ def main():
     if args.session_store_only:
         if args.source_root is not None:
             parser.error("--session-store-only does not load S03 source")
-        with cluster(args.postgres_bin.resolve()) as runtime:
+        with cluster(args.postgres_bin.resolve(), session_store_tcp=True) as runtime:
             qualify_session_store(runtime)
         return 0
     if args.source_root is None:

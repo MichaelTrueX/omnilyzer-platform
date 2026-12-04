@@ -575,3 +575,59 @@ tested fixture commit 645bf9aa2efd3f09ab7689c115678950197ff41f and later
 doc-only HEAD ac618c17fceb2c3aae1f4e2aeb07ae4acdd8411e. Independent
 S03 changed-risk QA is still pending. No live Phase B, verified OIDC
 subjects, provider qualification or browser acceptance is implied.
+
+
+## Session-store SCRAM and database isolation qualification - 4 December 2026
+
+The previous socket-only/trust limitation is superseded for the disposable
+session-store fixture only. The existing --session-store-only mode uses
+a private owner-only Unix socket for DBA setup and a new ephemeral IPv4
+loopback TCP port for the restricted runtime login. The existing gateway
+fixture retains socket-only transport. No actual host configuration changed.
+
+The test uses the exact intended role/database, a role-specific HBA prefix
+allowing SCRAM only on the intended database via IPv4 loopback, explicit
+rejection on other databases and socket/other transports, and a separate
+generic loopback SCRAM fallback for an unrelated synthetic control login.
+The unrelated postgres database deliberately retains PUBLIC CONNECT.
+Two fresh synthetic credentials remain private. The test requires explicit
+wrong-password, cross-database and socket rejection, not merely timeout.
+Positive TCP login is bound to the actual fixture database, loopback port
+and postmaster start time. Actual Django migrations, limited session DML,
+Fernet envelope persistence, rotation and flush run over real SCRAM.
+
+Actual developer process2102521 exit0:
+M01_DISPOSABLE_SCRAM_WRONG_PASSWORD_CROSS_DB_SOCKET_DENIAL_PASS;
+M01_ACTUAL_DJANGO_SESSION_MIGRATIONS_PASS tables=3 migrations=3;
+M01_REAL_SESSION_RUNTIME_DML_ONLY_PASS;
+M01_REAL_DJANGO_SESSION_ENCRYPTION_PERSIST_ROTATE_DELETE_PASS;
+M01_DISPOSABLE_SESSION_STORE_SECRET_LOG_CHECK_PASS;
+M01_ACTUAL_HOST_HBA_AND_INSTALLATION_NOT_QUALIFIED;
+DISPOSABLE_CLUSTER_STOPPED.
+No generated fixture password was found in the checked server log.
+IPv6 and replication rejection rules were syntax-checked, not exercised
+with actual IPv6/replication connections.
+
+Targeted default regression process2103560 confirms original gateway
+fixture remains socket-only, read-only HBA metadata query syntax is
+accepted on the disposable PG16.15 instance, and clean shutdown.
+No repeated full gateway suite; no independent review of the new delta.
+
+Actual host metadata process2133084: truexdevelopment PG16/main online;
+existing HBA file protected mode0640, PostgreSQL owned; ordinary host
+account could not read it or establish its own-role catalog connection.
+No secret or actual HBA content was read. Do not try other identities
+or bypass the privilege boundary. A proposed documentation edit with
+a local DBA command example was rejected by the remote command control;
+the executable example is omitted, not rerouted.
+
+Remaining actual session-store prerequisites: trusted local DBA read-only
+evidence of exact cluster and HBA identity/hash, valid existing HBA rule
+parse, absence of intended database/role, current authentication and
+logging policy. Then review the narrowly scoped install/recovery operation
+that preserves unrelated access, root-owned runtime, separate session
+database and identity environment. No actual installation authorization
+or root action requested by this qualification. No provider execution
+or retry, no actual credentials, new live DB, service, root or PROD
+mutation. Keycloak qualification remains blocked and live provider apply
+remains hard-disabled. M01 is the appointed responsible operator.
