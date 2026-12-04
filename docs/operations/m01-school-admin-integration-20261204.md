@@ -17,18 +17,22 @@ complete. Default OFF. No live feature activation or real school provisioning.**
 
 M01 owns the existing confidential Python BFF integration; S03 owns the
 database implementation in [PR389](https://github.com/MichaelTrueX/SHSLearningStudio/pull/389).
-The [latest S03 handoff](https://github.com/MichaelTrueX/SHSLearningStudio/blob/a943db90add93db26e45bbbebf002c876d23f634/docs/sumlaude/str015/S03-STR015-NATIVE-CURRICULUM-HANDOFF.md#4-december-2026-database-bound-administrator-identity-and-operation)
+The [latest S03 handoff](https://github.com/MichaelTrueX/SHSLearningStudio/blob/309626ca67cc1fa0b918fa49bb5a85d555a2d555/docs/sumlaude/str015/S03-STR015-NATIVE-CURRICULUM-HANDOFF.md#4-december-2026-database-bound-administrator-identity-and-operation)
 supersedes M01's initial independent SQL review candidate and the earlier
 actor-supplied adapter. The overlapping M01 SQL candidate is removed; never
 install it. No applied migration108-110 is amended or replayed.
+During integration S03 renamed its unapplied migration111 to 116, leaving the
+Git blob identical and reserving 111-115 for the guardian/calendar lineage.
+The persistent joined DEV lineage still requires target-ledger verification
+and the missing formative108 prerequisite before 116 can be installed.
 
 Exact inputs:
 
 - Omnilyzer main: `0a11c9475c94a819cd6b9464dc9b25075fb9d68d`.
 - Prior M01 PR320 source: `57da95cf29af2a1306efdd80cd3c73d680c3bee0`.
-- S03 PR389: `a943db90add93db26e45bbbebf002c876d23f634`.
-- S03 migration111 Git blob: `397b2880c3e64944a7779c21b39875351dca09dc`.
-- Extracted exact SQL111 administrator block SHA256:
+- S03 PR389: `309626ca67cc1fa0b918fa49bb5a85d555a2d555`.
+- S03 migration116 Git blob: `397b2880c3e64944a7779c21b39875351dca09dc`.
+- Extracted exact SQL116 administrator block SHA256:
   `a42c957b71062228332a320f1a5b4000a7863a2fe583baa911a0d9284572087a`.
 
 [Canonical platform Issue238](https://github.com/MichaelTrueX/omnilyzer-platform/issues/238)
@@ -62,7 +66,7 @@ remain unchanged. No OAuth token, admin secret or digest reaches browser JSON.
 ## S03 database and session contract
 
 Use the **same dedicated restricted PostgreSQL login** for issue, resolve,
-execute and revoke, because SQL111 binds the session digest to session_user.
+execute and revoke, because SQL116 binds the session digest to session_user.
 No separate M01 issuer role or second session schema exists. A 32-byte random
 server-held secret is encrypted in the existing Django session; SHA256 digest
 as lower-case hex is supplied to S03. The full verified issuer/subject is
@@ -79,9 +83,9 @@ BFF selects `sumlaude_curriculum_admin_api` using SET LOCAL ROLE within a
 single READ COMMITTED transaction and checks actual role/login/table/column
 privileges. S03 independently checks role memberships, raw access,
 database/schema privileges and temporary objects. The operation resolves and
-locks the current actor, signs the existing SQL110 proof, calls the SQL111
+locks the current actor, signs the existing SQL110 proof, calls the SQL116
 gateway, validates its JSON response, rechecks expiry/authority, then commits.
-SQL111 resolves again before/after SQL110. Direct old SQL110 wrapper execution
+SQL116 resolves again before/after SQL110. Direct old SQL110 wrapper execution
 is not granted to the dedicated capability. A missing binding is denied.
 
 The exact five payloads/HMAC scopes match the S03 handoff, including
@@ -113,7 +117,7 @@ and may not outlive the identity deadline or S03 binding expiry.
 | SUMLAUDE_SCHOOL_ADMIN_KEY_HEX | Separate 32-byte server-only SQL110 HMAC key; lower-case hex. |
 | OIDC_ISSUER | Exact existing Omnilyzer issuer when enabled. |
 
-SQL111 owns schema and privileges; do not install the deleted M01 SQL
+SQL116 owns schema and privileges; do not install the deleted M01 SQL
 candidate or provision the former M01-specific issuer DSN. S03 DBA/security
 review must accept the actual dedicated login, key custody and adult binding.
 No secrets, login, membership or actual identity have been created.
@@ -134,9 +138,9 @@ candidate; **the following joined evidence supersedes it**.
 | Cleanup | Disposable PG16 cluster stopped and removed. |
 
 M01 harness uses the exact pinned SQL109/110 and **exact administrator block**
-from SQL111 in the existing reduced synthetic schema. It does not substitute
+from SQL116 in the existing reduced synthetic schema. It does not substitute
 a rewritten admin resolver. The fixture's legacy shs_app NOLOGIN grants
-are removed to reflect the standalone runtime. The full SQL111 learner-preview
+are removed to reflect the standalone runtime. The full SQL116 learner-preview
 migration and CURRENT35 production-like chain are S03's separate evidence.
 Keycloak and the old learner issuer are mocked in M01 HTTP scenarios; the
 admin SQL, restrictions, Django sessions, CSRF, locks, effects and rollback

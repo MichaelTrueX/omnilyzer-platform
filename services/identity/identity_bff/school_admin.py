@@ -3,7 +3,7 @@ Purpose: Bind existing confidential OIDC sessions to short-lived school-admin
     capabilities and execute the five existing STR-015 SQL operations atomically.
 Related: school_admin_views.py, views.py, config/settings.py,
     tests/test_school_admin.py, tests/run_school_admin_pg16.py,
-    SHSLearningStudio PR389 SQL111 (blob 397b2880c3e64944a7779c21b39875351dca09dc).
+    SHSLearningStudio PR389 SQL116 (blob 397b2880c3e64944a7779c21b39875351dca09dc).
 S03 owns the only administrator database schema and operation gateway.
 No browser bearer, learner admission, default DB pool or new dependency is used.
 """
@@ -411,7 +411,7 @@ def _proof(action, actor, parts, key, nonce=None):
 
 
 def _operation(action, actor, org, program, key):
-    """Construct S03 SQL111's exact payload and existing SQL110 HMAC proof."""
+    """Construct S03 SQL116's exact payload and existing SQL110 HMAC proof."""
     name = action["action"]
     parts = [org, program]
     nonce = None

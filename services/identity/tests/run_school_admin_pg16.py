@@ -5,7 +5,7 @@ Purpose: Execute the M01 school-admin boundary on disposable PostgreSQL 16 with
     synthetic. This is reduced-schema source QA, not production-schema parity.
 Related: identity_bff/{school_admin,school_admin_views,views}.py,
     tests/test_school_admin.py; SHSLearningStudio PR389 at
-    a943db90add93db26e45bbbebf002c876d23f634 (exact administrator block of SQL111).
+    309626ca67cc1fa0b918fa49bb5a85d555a2d555 (exact administrator block of SQL116).
 
 Run with the identity requirements installed:
     python services/identity/tests/run_school_admin_pg16.py \
@@ -50,7 +50,7 @@ SOURCE_PINS = {
         "b821d6998a28c8ea8d027a78fcd287ee94b31003",
     "scripts/qa/s03-curriculum-schema-draft-pg16.sql":
         "4cd04393deaf168e07f5e2681518c2934c32895d",
-    "backend/migrations/111_sumlaude_dedicated_curriculum_preview.sql":
+    "backend/migrations/116_sumlaude_dedicated_curriculum_preview.sql":
         "397b2880c3e64944a7779c21b39875351dca09dc",
 }
 ISSUER = "https://login.omnilyzer.ai/realms/omnilyzer"
@@ -169,7 +169,7 @@ class Runtime:
                         "ON_ERROR_STOP=1", "-f", str(path)], cwd=cwd)
 
     def prepare(self, sources):
-        """Load SQL109/110 and exact S03 SQL111 admin block in the reduced fixture."""
+        """Load SQL109/110 and exact S03 SQL116 admin block in the reduced fixture."""
         stage = self.root / "source"
         (stage / "backend/migrations").mkdir(parents=True)
         for number in ("109", "110"):
@@ -208,10 +208,10 @@ class Runtime:
             self.sql("REVOKE EXECUTE ON FUNCTION " + signature + " FROM shs_app")
         # Test the actual administrator definitions, not copied/reimplemented
         # stubs. S03 already tests full CURRENT35 and the learner part of 111.
-        migration = sources["backend/migrations/111_sumlaude_dedicated_curriculum_preview.sql"]
+        migration = sources["backend/migrations/116_sumlaude_dedicated_curriculum_preview.sql"]
         block = migration[migration.index("-- Separate NOLOGIN capability for future M01 school administration."):
                           migration.index("-- Down Migration")]
-        candidate = stage / "111-exact-admin-block.sql"
+        candidate = stage / "116-exact-admin-block.sql"
         candidate.write_text(block)
         print("S03_ADMIN_BLOCK_SHA256", hashlib.sha256(candidate.read_bytes()).hexdigest(), flush=True)
         self.psql(candidate, stage)
@@ -383,7 +383,7 @@ class SchoolAdminPostgresTests(unittest.TestCase):
 
     def test_expired_revoked_and_immutable_identity(self):
         """Expiry/revocation deny real operations and identity remapping is independently blocked."""
-        # SQL111 makes expiry immutable. Issue a genuinely short session
+        # SQL116 makes expiry immutable. Issue a genuinely short session
         # instead of changing protected timestamps as the old fixture did.
         expires = int(time.time()) + 2
         short = admin.issue(self.principal, ORG, PROGRAM, ORIGIN, expires)
@@ -944,7 +944,7 @@ def main():
         result = unittest.TextTestRunner(verbosity=2).run(suite)
         if not result.wasSuccessful():
             return 1
-        print("M01_S03_SQL111_ADMIN_GATEWAY_PG16_REDUCED_SCHEMA_PASS", flush=True)
+        print("M01_S03_SQL116_ADMIN_GATEWAY_PG16_REDUCED_SCHEMA_PASS", flush=True)
     return 0
 
 

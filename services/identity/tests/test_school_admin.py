@@ -2,7 +2,7 @@
 Purpose: Exercise the changed browser CSRF, identity-to-admin and failure
     boundaries without production data. SQL/lock evidence has a separate PG16 run.
 Related: identity_bff/school_admin.py, school_admin_views.py, views.py,
-    tests/run_school_admin_pg16.py, S03 PR389 SQL111.
+    tests/run_school_admin_pg16.py, S03 PR389 SQL116.
 """
 from contextlib import nullcontext
 import hashlib

@@ -2,7 +2,7 @@
 Purpose: Same-origin, session-CSRF-protected school administrator activation and
     curriculum requests through the existing confidential Python OIDC BFF.
 Related: school_admin.py, views.py, config/{settings,urls}.py,
-    S03 PR389 SQL111, tests/test_school_admin.py.
+    S03 PR389 SQL116, tests/test_school_admin.py.
 """
 import time
 

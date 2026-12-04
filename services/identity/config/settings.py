@@ -76,7 +76,7 @@ GUARDIAN_EMAIL_ENABLED = _guardian_flag == "1"
 
 
 # Section: School administration is separately approved and OFF by default.
-# Reuse BFF session/CSRF and S03 SQL111 with one dedicated restricted login
+# Reuse BFF session/CSRF and S03 SQL116 with one dedicated restricted login
 # (sessions bind to that login) and a separate server-only 32-byte HMAC key.
 _school_admin_flag = os.environ.get("SUMLAUDE_SCHOOL_ADMIN_ENABLED", "0")
 if _school_admin_flag not in ("0", "1"):
