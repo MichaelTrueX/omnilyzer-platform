@@ -500,3 +500,78 @@ evidence; then complete the private verified synthetic identities and
 S03 Phase B, reviewed session-store and TLS/runtime activation, and the
 joined browser acceptance. No new service, credentials, binding, user,
 route or PROD change performed by M01.
+
+
+## Actual Django session-store migration qualification - 4 December 2026
+
+This increment is separate from the denied actual-provider test. No
+provider execution, identity assertion, password retrieval, live
+activation or workaround is attempted. The Product Owner appointed
+this M01 conversation as the responsible Keycloak test operator; see
+Issue238. Ownership is resolved, but the execution restriction remains.
+
+The earlier reduced PostgreSQL administrator integration harness created
+its session table manually. Qualify the actual pinned Django6.1 migration
+footprint before the separate session database is installed on the existing
+host PostgreSQL. Reuse the existing reviewed production session-only
+permission pattern (ops/bff_session_db_prepare.py) and the same existing
+disposable socket-only QA harness. Do not run the production operator
+against DEV or introduce a new identity stack.
+
+Read-only actual host metadata process2131580, truexdevelopment: existing
+PostgreSQL16.15 cluster 16/main online on loopback5432, BFF inactive/not
+installed, S03 nonprivileged UID/GID60017 and protected config/socket
+directory ownership retained. No root-only credential file, database
+catalog, role password, or HBA value read. Host role/database collision,
+actual TCP/SCRAM and cross-database access remain unverified.
+
+The existing tests/run_school_admin_pg16.py now supports
+--session-store-only, which loads no S03 fixture or actual provider.
+It creates a fresh test database and role with the exact intended name
+m01_school_admin_dev_identity inside the existing isolated disposable
+cluster. Migrate as the fixture owner using actual common Django6.1 apps
+with feature flags OFF and an example.invalid issuer. Require exactly
+three owner-controlled public tables and three expected Django migration
+records. Grant the separate nonowner, no-membership, NOINHERIT runtime
+role only CONNECT, schema USAGE and SELECT/INSERT/UPDATE/DELETE on
+django_session. Test actual denial of other Django table reads, schema
+CREATE, TEMP and TRUNCATE. A fresh Django runtime subprocess with synthetic
+values exercises existing Fernet token envelopes, save, reload across a
+closed connection, rotation with old key invalidation, update and flush,
+then checks the table is empty.
+
+Reproduction on the authorized unprivileged omnilyzerdev worktree:
+    .qa/venv/bin/python -B services/identity/tests/run_school_admin_pg16.py \
+        --postgres-bin "$PWD/.qa/pg-root/usr/lib/postgresql/16/bin" --session-store-only
+
+Actual developer process2098276 exit0, PG16.15, Django6.1, psycopg3.3.4:
+M01_ACTUAL_DJANGO_SESSION_MIGRATIONS_PASS tables=3 migrations=3;
+M01_REAL_SESSION_RUNTIME_DML_ONLY_PASS;
+M01_REAL_DJANGO_SESSION_ENCRYPTION_PERSIST_ROTATE_DELETE_PASS;
+M01_HOST_TCP_SCRAM_AND_CROSS_DATABASE_HBA_NOT_QUALIFIED;
+DISPOSABLE_CLUSTER_STOPPED. Clean private scratch disposal after success.
+
+The fixture's private owner-only Unix socket uses trust authentication;
+it does not qualify actual host SCRAM or HBA. Importantly, revoking
+PUBLIC privileges on the new database alone does not establish denial
+of connections to OTHER databases that retain PUBLIC CONNECT. Before
+real installation, verify the exact existing local PostgreSQL HBA and
+require a narrowly scoped database-and-role-specific SCRAM allow rule
+and rejection of this login on other databases/transports, without
+changing unrelated database access or weakening authentication. Verify
+the actual role/DB is absent and all existing services are preserved,
+prepare the protected separate identity.env and owner-controlled schema,
+and prove positive/negative connection and grants in the approved local
+operation. This test is not a live installation operator or approval.
+No persistent database/service/credential/identity mutation. No changes
+to production settings, the existing 17-test S03 gateway suite, the
+provider candidate or its hard-disabled apply. The new fixture is
+developer evidence and has not received independent review.
+
+S03 Phase B qualification now also verifies the actual current adoption
+pin after upgrade/replay and denial of newly signed gateway requests
+after session revocation, with no new writes. See PR389 comment7407640655,
+tested fixture commit 645bf9aa2efd3f09ab7689c115678950197ff41f and later
+doc-only HEAD ac618c17fceb2c3aae1f4e2aeb07ae4acdd8411e. Independent
+S03 changed-risk QA is still pending. No live Phase B, verified OIDC
+subjects, provider qualification or browser acceptance is implied.

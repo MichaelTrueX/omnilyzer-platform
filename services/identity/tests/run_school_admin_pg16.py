@@ -1033,13 +1033,172 @@ class SchoolAdminPostgresTests(unittest.TestCase):
                              "DROP SEQUENCE public.m01_commit_trigger_observed;", database="m01_identity")
 
 
+# Section: Qualify the actual Django session migration footprint independently.
+# No S03 data or provider call is needed. The cluster helper remains socket-only.
+def qualify_session_store(runtime):
+    """Prove the dedicated session DB can use real migrations and only session DML.
+
+    The fixture uses its existing private owner-only Unix socket/trust auth.
+    This is deliberately not a claim of the future host's TCP/SCRAM or HBA
+    qualification. Do not call this helper on the persistent DEV database.
+    """
+    name = "m01_school_admin_dev_identity"
+    runtime.sql("CREATE DATABASE " + name + " OWNER postgres ENCODING 'UTF8' TEMPLATE template0",
+                database="postgres")
+    runtime.sql("CREATE ROLE " + name + " LOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS "
+                "NOCREATEDB NOCREATEROLE NOREPLICATION", database="postgres")
+    # The migration process is the fixture owner, never the runtime login.
+    # Use the existing common settings/migration apps with all feature flags OFF.
+    # A nonresolving fixture issuer ensures this is not a provider test.
+    env = {
+        "PATH": "/usr/bin:/bin",
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "DJANGO_SETTINGS_MODULE": "config.settings",
+        "DJANGO_SECRET_KEY": "synthetic-session-qa-" + secrets.token_hex(32),
+        "TOKEN_FERNET_KEY": Fernet.generate_key().decode("ascii"),
+        "PRODUCT_ORIGIN": ORIGIN,
+        "OIDC_ISSUER": "https://identity.example.invalid/realms/session-store",
+        "OIDC_CLIENT_ID": "synthetic-session-store-qa",
+        "OIDC_CLIENT_SECRET": "synthetic-only-unused",
+        "SUMLAUDE_ISSUER_DSN": "dbname=disabled_session_store_qa",
+        "SUMLAUDE_SCHOOL_ADMIN_ENABLED": "0",
+        "IDENTITY_PG_DATABASE": name,
+        "IDENTITY_PG_USER": "postgres",
+        "IDENTITY_PG_PASSWORD": "unused-private-local-socket",
+        "IDENTITY_PG_HOST": str(runtime.sock),
+        "IDENTITY_PG_PORT": str(runtime.port),
+    }
+    command([sys.executable, "-B", "manage.py", "migrate", "--noinput",
+             "--verbosity", "0"], cwd=IDENTITY, env=env)
+    tables = runtime.sql(
+        "SELECT tablename,tableowner FROM pg_tables WHERE schemaname='public' ORDER BY tablename",
+        database=name)
+    if tables != [("django_content_type", "postgres"), ("django_migrations", "postgres"),
+                  ("django_session", "postgres")]:
+        raise AssertionError("Unexpected actual Django session migration footprint")
+    migrations = runtime.sql("SELECT app,name FROM django_migrations ORDER BY app,name", database=name)
+    if migrations != [("contenttypes", "0001_initial"), ("contenttypes", "0002_remove_content_type_name"),
+                      ("sessions", "0001_initial")]:
+        raise AssertionError("Unexpected Django migration lineage")
+    print("M01_ACTUAL_DJANGO_SESSION_MIGRATIONS_PASS tables=3 migrations=3", flush=True)
+
+    # Reuse the existing production session-only permission model, but only
+    # against the new, independently named disposable database. Revoke TEMP
+    # with all other PUBLIC database privileges. No owner or inherited role.
+    runtime.sql("REVOKE ALL ON DATABASE " + name + " FROM PUBLIC; "
+                "GRANT CONNECT ON DATABASE " + name + " TO " + name + "; "
+                "REVOKE ALL ON SCHEMA public FROM PUBLIC; "
+                "GRANT USAGE ON SCHEMA public TO " + name + "; "
+                "GRANT SELECT,INSERT,UPDATE,DELETE ON public.django_session TO " + name,
+                database=name)
+    role = runtime.sql(
+        "SELECT rolcanlogin,rolinherit,rolsuper,rolbypassrls,rolcreatedb,rolcreaterole,rolreplication,"
+        " EXISTS(SELECT 1 FROM pg_auth_members WHERE member=r.oid) "
+        "FROM pg_roles r WHERE rolname=%s", (name,), database=name)
+    if role != [(True, False, False, False, False, False, False, False)]:
+        raise AssertionError("Session-only runtime role flags/membership drift")
+    with psycopg.connect(runtime.dsn(name, name), autocommit=True) as db:
+        proof = db.execute(
+            "SELECT current_user,inet_server_addr() IS NULL,"
+            "has_database_privilege(current_user,current_database(),'CONNECT'),"
+            "has_database_privilege(current_user,current_database(),'CREATE,TEMPORARY'),"
+            "has_schema_privilege(current_user,'public','USAGE'),"
+            "has_schema_privilege(current_user,'public','CREATE'),"
+            "has_table_privilege(current_user,'public.django_session','SELECT'),"
+            "has_table_privilege(current_user,'public.django_session','INSERT'),"
+            "has_table_privilege(current_user,'public.django_session','UPDATE'),"
+            "has_table_privilege(current_user,'public.django_session','DELETE'),"
+            "has_table_privilege(current_user,'public.django_session','TRUNCATE,REFERENCES,TRIGGER'),"
+            "has_table_privilege(current_user,'public.django_migrations','SELECT,INSERT,UPDATE,DELETE,TRUNCATE'),"
+            "has_table_privilege(current_user,'public.django_content_type','SELECT,INSERT,UPDATE,DELETE,TRUNCATE')"
+        ).fetchone()
+        if proof != (name, True, True, False, True, False, True, True, True, True, False, False, False):
+            raise AssertionError("Unexpected effective session runtime permissions")
+        for statement in (
+            "SELECT * FROM public.django_migrations",
+            "SELECT * FROM public.django_content_type",
+            "CREATE TABLE public.forbidden(value integer)",
+            "CREATE TEMP TABLE forbidden(value integer)",
+            "TRUNCATE public.django_session",
+        ):
+            try:
+                db.execute(statement)
+            except psycopg.errors.InsufficientPrivilege:
+                continue
+            raise AssertionError("Forbidden session role operation unexpectedly succeeded")
+    print("M01_REAL_SESSION_RUNTIME_DML_ONLY_PASS", flush=True)
+
+    # Exercise the original Django backend and actual Fernet envelope with a
+    # fresh runtime process. Only synthetic strings are ever stored or read.
+    env["IDENTITY_PG_USER"] = name
+    script = r"""
+import django
+django.setup()
+from django.db import connection, connections
+from django.contrib.sessions.backends.db import SessionStore
+from django.contrib.sessions.models import Session
+from identity_bff import oidc
+fixture = {"id_token":"synthetic-id", "access_token":"synthetic-access",
+           "refresh_token":"synthetic-refresh", "expires_in":300}
+session = SessionStore()
+session["sealed_tokens"] = oidc.seal(fixture)
+session["test_marker"] = "session-store-only"
+session.set_expiry(1800)
+session.save()
+original = session.session_key
+connections.close_all()
+restored = SessionStore(session_key=original)
+assert restored["test_marker"] == "session-store-only"
+assert oidc.unseal(restored["sealed_tokens"]) == fixture
+row = Session.objects.get(session_key=original)
+decoded = row.get_decoded()
+assert set(decoded) == {"sealed_tokens", "test_marker", "_session_expiry"}
+assert decoded["sealed_tokens"] != str(fixture)
+assert all(value not in decoded["sealed_tokens"] for value in
+           ("synthetic-id", "synthetic-access", "synthetic-refresh"))
+restored.cycle_key()
+new = restored.session_key
+assert new != original and not SessionStore().exists(original)
+connections.close_all()
+current = SessionStore(session_key=new)
+assert oidc.unseal(current["sealed_tokens"]) == fixture
+current["test_marker"] = "updated"
+current.save()
+assert SessionStore(session_key=new)["test_marker"] == "updated"
+current.flush()
+assert not SessionStore().exists(new)
+assert Session.objects.count() == 0
+connections.close_all()
+print("M01_REAL_DJANGO_SESSION_ENCRYPTION_PERSIST_ROTATE_DELETE_PASS")
+"""
+    output = command([sys.executable, "-B", "-c", script], cwd=IDENTITY, env=env)
+    if output.strip() != "M01_REAL_DJANGO_SESSION_ENCRYPTION_PERSIST_ROTATE_DELETE_PASS":
+        raise AssertionError("Unexpected session-store test result")
+    print(output.strip(), flush=True)
+    # No claim of global database isolation from grants on this one DB:
+    # other databases can retain PUBLIC CONNECT. The final owner operation
+    # must verify a database/role-specific pg_hba boundary on the real host.
+    print("M01_HOST_TCP_SCRAM_AND_CROSS_DATABASE_HBA_NOT_QUALIFIED", flush=True)
+    runtime.tests_passed = True
+
+
 # Section: Explicit CLI, source verification, focused unittest run and cleanup.
 def main():
     """Run only this feature's real disposable tests and return their actual status."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--postgres-bin", type=Path, required=True)
-    parser.add_argument("--source-root", type=Path, required=True)
+    parser.add_argument("--source-root", type=Path)
+    parser.add_argument("--session-store-only", action="store_true",
+                        help="Test actual Django migrations and limited session DML only")
     args = parser.parse_args()
+    if args.session_store_only:
+        if args.source_root is not None:
+            parser.error("--session-store-only does not load S03 source")
+        with cluster(args.postgres_bin.resolve()) as runtime:
+            qualify_session_store(runtime)
+        return 0
+    if args.source_root is None:
+        parser.error("--source-root is required for school-admin gateway tests")
     sources = checked_sources(args.source_root.resolve())
     with cluster(args.postgres_bin.resolve()) as runtime:
         runtime.prepare(sources)
