@@ -1,6 +1,66 @@
 # M05 Task14B P0: DEV-only recovery-aware immutable source cutover
 
-## Current: verified candidate-root defect after spent Task01447508092399
+## Current: actual9016 recovery PASS; Task01447511956842 spent before pull
+
+Michael's exact “Go godkendt” for runtime9016, stage499123, recovery544373 and
+inputf581d4 was executed. Fresh root read-only incidentmatrix6/6 PASS. Both
+previous installed operators737cf2/7c6646 were preserved exclusively root0600
+in the existing baa5 custody, with OWNER_GO_9016_20261205.json. Approved new
+operators were installed root0500. Actual --check, ONE immutable76-file --stage,
+--preflight-candidate-root-fix and ONE --recover-candidate-root-fix all PASS.
+
+PID1 now selects immutable9016 for broker/executor. Four target config hashes,
+closed source tree, exact live signedgreen and private routes PASS. Broker and
+loopback active/running, socket active/listening, idleexecutor inactive/dead,
+all Resultsuccess after recovery. Real owner signature passed as UID991 and
+UID990 inside the actual new broker mountnamespace. 3141 readyz/livez200.
+Replay b1240dca was unchanged by recovery; live slot_empty intent was archived
+without resetting its spent run/JTI.
+
+New root0700 custody `.m05-candidate-root-fix-47508092399` holds four root0600
+beforeimages, pending-before, original UID9910600 pending archive SHA
+`0cdc280d49bef15766a46aa0dc4d33d1a7ef1822fa3a45e1cf90195f376ae578`, manifest
+`3755f2cc8c641bc2f591e1005d527f85199914b080c90b77ff230b979238c13c` and receipt
+RECOVERED_NOT_TASK014_ACCEPTANCE SHA
+`f6705ab31d94c4aa455a44ee13ca0ba7e5a806b08c485a06fb56cf63e01c0520`.
+Three older custodies and all prior operator/owner receipts remain preserved.
+
+ONE approved fresh Task01447511956842/attempt1, protected main0a11 and exact
+inputf581d4, passed gate and reached real UID991 signed private preflight.
+It returned503 at signed `zot_manifest_read` / UID991 `private_preflight`,
+BEFORE replay execution, retirement, pull or container/route mutation.
+Its replay row is consumed, request SHA
+`07521f6103611aab2272065ab059a500e76556297782243fdf41e75cca3d9ae1`;
+current replay raw SHA
+`692f6f7c4097c2c9e29b10ee7330d70644829586e19ec05bd1ba684aba68bf31`.
+The exclusive local dispatch marker is completed_failure_do_not_retry.
+
+Read-only registry-side Nginx/Zot metadata show successful exact a0ce and c155
+manifest GETs and signature reads earlier in this same run. The final failing
+manifest request is absent from both service logs. Precise client failure
+category is unavailable behind the intentional redacted boundary; a transient
+connection/TLS failure is a hypothesis, NOT a verified root cause. Eight later
+actual UID991 unauthenticated TLS/manifest checks all returned expected401 in
+0.75–0.79s. Both on-disk exact manifest hashes and all13 blobs' stored sizes
+match, c155 total329460350 bytes. No registry/PROD source, service or traffic
+was changed. No credentials, payloads or customer logs were published.
+
+Current DEV: signed0.16 green readyz/livez200; broker/socket/loopback healthy,
+executor failed/exit-code after the request; no pending, unchanged original
+gen2 transaction284ef19a, emptyblue, c155 NOT pulled. Canary containers remain
+healthy;3020 returns the previously documented maintenance503, not a new
+failure or a release GO. The existing unprivileged successor matrix observes
+all five successor/monitor services active and Analytics200; protected metadata
+remains correctly inaccessible there and was separately checked by root.
+
+This is real controller/source recovery, NOT signed0.16.1 deployment or browser
+acceptance. No root reset/restart, spent-run retry or PROD is authorized by the
+consumed one-run GO. A separate fresh DEV request requires its own exact owner
+approval; unchanged runtime/operators/Task013 evidence can be reused. Codex's
+technical review remains developer evidence under the approved bounded policy
+alternative, not independent review. Issue281 is canonical.
+
+## History: candidate-root defect after spent Task01447508092399
 
 The exact owner-approved270e stage and four-file switch completed with real
 UID991/UID990 owner signature, selected source/controller and unchanged replay
@@ -21,7 +81,7 @@ The fixture now has a distinct legacy path and a real SHA-named temp tree.
 Missing/conflicting flags and legacy/foreign paths fail before Docker. Fixed
 candidate-phase diagnostics contain no payload, credentials or paths.
 
-### New exact source-only package, no new live authorization
+### Historical pre-install package specification
 
 - PR316 runtime `90165c211c218588b3ca34e69ab4a8b26c4858c9`; only first-install
   changes from270e, hash `15e5b9b3d288f051482dc81849f8781dbfe9a6452924b434954e84efad534ae3`.
@@ -87,7 +147,7 @@ previous270e GO was fully executed and does not silently authorize this new
 incident recovery or another Task014. Earlier evidence follows as history.
 
 
-## Current: recovered cd3f baseline; reviewed completion correction (5 December)
+## History: recovered cd3f baseline; reviewed completion correction (5 December)
 
 The owner-approved **be6a0d8** separate resume was actually executed ONCE and
 passed. Broker active/running, Analytics socket active/listening, loopback
