@@ -15,10 +15,10 @@ removal. An own empty, networkless, no-port/no-host-volume rootless fixture
 reproduced bad old acknowledgement and exact --timeout acknowledgement, then
 was removed. No actual workload was touched by that qualification.
 
-PR316 runtime `cd3f1904baac54ba7d58fdb06223ce5fd4465ad2` changes both exact-ID
+PR316 runtime `cd3f1904baac54ba7d58fdb06223ce5fd4465ad2` retains both exact-ID
 stop calls to --timeout. It does not strip stdout, accept warnings as identity,
 weaken signatures or change auth. Its tests model the actual producer warning
-and still reject extra stdout. Locally140PASS/1skip; DEV85/85 directly affected
+and still reject extra stdout. Prior Docker29 evidence: locally140PASS/1skip; DEV85/85 directly affected
 candidate/active-state/first-install/stage tests PASS. An attempted broader DEV
 run hit known setgid EPERM in23 temporary replay fixtures; those strict
 fixtures pass locally and were not relaxed. SSH and Desktop Commander have
@@ -32,7 +32,29 @@ legacy replay custody/schema through the existing descriptor-bound guard,
 and corrects the ordinary generation2 fixture with a real finalizer test.
 Shared Canary/replay code and schema are unchanged. The Docker29 correction
 is retained. Current source validation is recorded in Issue281; these tests
-are developer evidence, not independent approval. Michael's latest approval
+are developer evidence, not independent approval. Current verified results:
+
+- michael-laptop/Python3.14: eight affected source/storage/candidate modules,
+  360 tests:359 PASS, one existing platform-dependent skip.
+- DEV/Python3.12.3 as real unprivileged omnigpt via the existing SSH access:
+  the same modules plus source-stage qualification,368 tests:367 PASS,
+  one existing platform-dependent skip. Desktop Commander first hit EPERM
+  setting test-only setgid directories. SSH preserved the actual test modes;
+  correcting HOME to /home/omnigpt resolved its initial Compose-plugin lookup
+  failure. No product/source permissions or assertions were weakened.
+- DEV at recovery source78b7001:119/119 recovery, boot, stage and supervisor
+  tests PASS. The retained unsupported-rename regression in the merged
+  ordinary finalizer test file also PASS on DEV. Privileged transactions in
+  unit tests remain simulated.
+- Actual root read-only target assembly76/76 and importer graph61 PASS.
+  Recovery component matrix5/5 PASS: four-file authority delta; target/current
+  76-file closures; protected records/replay; failed service boundary; exact
+  signed green, stopped historical blue and private rules2/3. The unchanged
+  shared replay helper independently validates actual descriptor custody,
+  integrity and exact schema; SQLite hash is unchanged. Neither root CLI
+  install/stage/recovery nor a new dispatch occurred.
+
+Michael's latest approval
 covers prior runtime68b8/recovery4de0 and one fresh request conditionally on
 the existing gates. It does not close the new M04 HOLD or authorize these
 changed privileged bytes. Nothing new has been installed or dispatched.
@@ -49,7 +71,7 @@ alone does not establish recovery. Replay after this failure SHA256
 `0dd19465f271c911d6ad0b011a18be04f90dd3872d869682b9c178dadc80d293`;
 old44890393889 is now absent after normal consume retention, never reset.
 
-The existing PR317 stage now bindscd3f, same76-file330f baseline and exactly
+The existing PR317 stage now binds cd3f, same76-file330f baseline and exactly
 THREE replacements. Manifest `2842b4716a49a0f674973535880553e08691a4ed3b91162540f305a7dbfaec22`;
 operator `259c6e0a13d894f0b3bb88855f39fc25e19501aa2e76514f51ea57a5868aa5bb`.
 Actual native root read-only76-source qualification PASS; no stage install.
@@ -73,7 +95,7 @@ All old one-use modes stay historical and cannot be reused. This new mode:
    under the original route-directory flock using Linux RENAME_NOREPLACE;
    no overwrite/delete of evidence. It performs **no Docker operation**, no DB
    or replay write. The original stopped blue is retained.
-4. Atomically selectscd3f in the two product configs and two source drop-ins.
+4. Atomically selects cd3f in the two product configs and two source drop-ins.
    Targets: both configs `f816a1f70687e03ac83ff787814681ede4a642f262cf7ef89a8cfad35d6899a5`,
    broker-dropin `aea2793f2d07460fabb1177de61ee97b88f14d54d27a6d141c8c80fded84ca47`,
    executor-dropin `f6674ecf0556312f7995467ab8126a92c6b39211bdcc5dcd7b7f9cb667ee24a8`.
@@ -95,7 +117,7 @@ install exact stage bytes, --check/--stage, install exact recovery bytes,
 No in-place edit of installed application source, controller or policy.
 
 A separately approved subsequent Task014 must use a distinct run/JTI and the
-new installedcd3f input. The prepared JSON differs only in that installed
+new installed cd3f input. The prepared JSON differs only in that installed
 source field; SHA256 `5f5f56a4231be4c5d070d826f416a0fac806cc010f6122429893e2dc4afed92e`. Same signed
 Task01344025756074/c155 OCI, owner signature, product50540916 and main0a11.
 It is review-only and has not been submitted. PROD remains behind separate
