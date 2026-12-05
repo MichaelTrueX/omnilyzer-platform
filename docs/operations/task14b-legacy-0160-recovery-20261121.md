@@ -27,15 +27,37 @@ Neither source-only expiry changes nor fake replay insertion can fix both.
 
 ## New normal signed releases
 
-After original SQLite replay finishes, fsync one exclusive UID991 mode0600
-per-request completion receipt in the existing private execution proof
-directory. Only finished replay plus exact immutable signed canonical request
-and switched OCI/route identity can write it. The returned success response
-comes only after fsync. A new JTI may later prune old finished replay.
-Restart then requires the immutable post-finish completion, both owner-signed
-source identities, independently validated original signed request, active
-image/RepoDigest/container/route and stable journal. An observed consumed or
-executing prior request still denies. No changes to JTI replay semantics.
+The ordinary Analytics finalizer uses the existing SQLite writer transaction
+without changing the frozen shared replay implementation or schema. Its
+durable phases are:
+
+1. EXECUTING with no receipt: incomplete, startup HOLD.
+2. Exact request-bound mode0600 receipt fsynced by exclusive NOREPLACE rename
+   while the SQLite writer lock is held. Until COMMIT this is pending
+   completion, never restart admission. An interruption may roll SQLite back
+   to EXECUTING but cannot let another consume prune that executing row.
+3. SQLite COMMIT makes FINISHED durable. Success is returned only afterwards;
+   a later consume may prune this expired FINISHED row, since its receipt was
+   already durable before COMMIT.
+
+For interrupted phase2, startup first verifies both original owner signatures,
+canonical signed request, exact image/RepoDigest/container/private route,
+journal, receipt custody and payload. It may then reconcile ONLY the existing
+completion metadata using the full original JTI/request/run/attempt binding.
+The exact existing receipt is revalidated and fsynced, never replaced. No
+request execution, Docker/routing change, credential, new authorization,
+retention extension or JTI reuse occurs. Admission still requires an actual
+committed FINISHED row (or its legitimate later expiry) and the unchanged
+receipt. CONSUMED, missing/invalid receipt, mismatched binding, source or route
+remain HOLD. A failed reconciliation cannot return success.
+
+Root legacy migration uses the same descriptor-bound directory/database
+custody, owner/group/mode/single-link, bounded size, integrity and exact schema
+checks as runtime admission, with explicit runtime identities despite running
+as root. It opens the verified database descriptor read-only, holds the
+DELETE-mode read transaction through certificate publication, and rechecks
+path/inode identity before releasing the lock. This does not authorize
+reminting an already issued historical certificate.
 
 ## Unique historical gen2 owner OAT bridge
 

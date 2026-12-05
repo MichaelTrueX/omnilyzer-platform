@@ -6,6 +6,7 @@ Related: deployment/analytics_legacy_0160_migration.py,
 from __future__ import annotations
 
 import copy
+from contextlib import closing
 from io import StringIO
 import os
 import sqlite3
@@ -357,17 +358,87 @@ class RootReplayPublicationLockTests(unittest.TestCase):
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory(prefix="m05-replay-lock-")
         self.addCleanup(self.temp.cleanup)
+        from deployment.replay_sqlite import SQLiteReplayGuard
+        from deployment.tests.test_replay_sqlite import NOW
         self.path=Path(self.temp.name)/"replay.sqlite3"
-        with sqlite3.connect(self.path) as conn:
-            conn.execute("CREATE TABLE consumptions (github_run_id INTEGER, "
-                         "github_run_attempt INTEGER, status TEXT)")
-            conn.execute("INSERT INTO consumptions VALUES(?,1,?)",
-                         (43838827603,"finished"))
-            conn.execute("INSERT INTO consumptions VALUES(?,1,?)",
-                         (44890393889,"consumed"))
+        self.path.parent.chmod(0o2770)
+        self.guard=SQLiteReplayGuard(self.path, expected_directory_uid=os.getuid(),
+                                    expected_directory_gid=os.getgid(), current_time=lambda: NOW)
+        self.guard.initialize()
+        for jti, run, request in (("old",43838827603,"a"*64), ("failed",44890393889,"b"*64)):
+            binding=dict(request_hash=request, run_id=run, run_attempt=1)
+            self.guard.consume(jti, expires_at=NOW+100, **binding)
+            if jti == "old":
+                self.guard.begin_execution(jti, **binding)
+                self.guard.finish_execution(jti, **binding)
 
     def bind(self):
-        return patch("deployment.analytics_legacy_0160_migration._REPLAY",self.path)
+        from contextlib import ExitStack
+        stack=ExitStack()
+        stack.enter_context(patch("deployment.analytics_legacy_0160_migration._REPLAY",self.path))
+        stack.enter_context(patch("deployment.replay_sqlite.SQLiteReplayGuard",return_value=self.guard))
+        return stack
+
+    def test_valid_store_is_read_only_and_reports_absent_or_finished(self):
+        before=self.path.read_bytes()
+        with self.bind(), _held_replay_evidence() as observed:
+            self.assertEqual(observed,"finished")
+        self.assertEqual(self.path.read_bytes(),before)
+        with closing(sqlite3.connect(self.path)) as conn, conn:
+            conn.execute("DELETE FROM consumptions WHERE github_run_id=43838827603")
+        with self.bind(), _held_replay_evidence() as observed:
+            self.assertEqual(observed,"absent")
+
+    def test_invalid_mode_links_symlink_and_schema_are_rejected(self):
+        original=self.path.read_bytes()
+        for case in ("mode","directory","hardlink","symlink","schema","corruption"):
+            with self.subTest(case=case):
+                if case=="mode": self.path.chmod(0o600)
+                if case=="directory": self.path.parent.chmod(0o770)
+                if case=="hardlink": os.link(self.path,self.path.with_name("other"))
+                if case=="symlink":
+                    self.path.rename(self.path.with_name("other"))
+                    self.path.symlink_to("other")
+                if case=="schema":
+                    with closing(sqlite3.connect(self.path)) as conn, conn: conn.execute("CREATE TABLE extra(value)")
+                if case=="corruption": self.path.write_bytes(b"not SQLite")
+                with self.bind(), self.assertRaises(ValueError):
+                    with _held_replay_evidence(): pass
+                if self.path.is_symlink(): self.path.unlink()
+                other=self.path.with_name("other")
+                if other.exists(): other.unlink()
+                self.path.write_bytes(original)
+                self.path.chmod(0o660)
+                self.path.parent.chmod(0o2770)
+
+    def test_wrong_owner_group_and_replaced_inode_rejected_before_yield(self):
+        # Real inode metadata compared to deliberately mismatched runtime
+        # identities, without replacing the guard's validation functions.
+        for field in ("_uid", "_gid"):
+            with self.subTest(field=field), self.bind(), patch.object(
+                self.guard, field, getattr(self.guard,field)+1
+            ), self.assertRaises(ValueError):
+                with _held_replay_evidence(): self.fail("must not yield authority")
+
+    def test_symlinked_authority_directory_is_rejected(self):
+        original=self.path.parent
+        renamed=original.with_name(original.name+"-original")
+        original.rename(renamed)
+        original.symlink_to(renamed, target_is_directory=True)
+        try:
+            with self.bind(), self.assertRaises(ValueError):
+                with _held_replay_evidence(): self.fail("symlinked directory admitted")
+        finally:
+            original.unlink()
+            renamed.rename(original)
+
+    def test_database_replacement_during_guard_is_rejected(self):
+        with self.bind(), self.assertRaises(ValueError):
+            with _held_replay_evidence():
+                replacement=self.path.with_name("replacement")
+                replacement.write_bytes(self.path.read_bytes())
+                replacement.chmod(0o660)
+                os.replace(replacement,self.path)
 
     def test_stale_writer_commit_is_rejected_while_certificate_guard_active(self):
         with self.bind(), _held_replay_evidence() as previous:
@@ -380,13 +451,14 @@ class RootReplayPublicationLockTests(unittest.TestCase):
             with self.assertRaises(sqlite3.OperationalError):
                 writer.execute("COMMIT")
             writer.execute("ROLLBACK")
-        with sqlite3.connect(self.path) as conn:
-            self.assertEqual(conn.execute(
-                "SELECT status FROM consumptions WHERE github_run_id=44890393889"
-            ).fetchone(),("consumed",))
+        conn=sqlite3.connect(self.path)
+        try:
+            self.assertEqual(conn.execute("SELECT status FROM consumptions WHERE github_run_id=44890393889").fetchone(),("consumed",))
+        finally:
+            conn.close()
 
     def test_changed_consumption_and_wal_mode_hard_hold(self):
-        with sqlite3.connect(self.path) as conn:
+        with closing(sqlite3.connect(self.path)) as conn, conn:
             conn.execute("UPDATE consumptions SET status='finished' "
                          "WHERE github_run_id=44890393889")
         with self.bind(), self.assertRaises(ValueError):

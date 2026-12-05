@@ -231,16 +231,32 @@ def _held_replay_evidence():
     certificate is durably published. WAL/SHM and alternate journal modes are
     forbidden, never silently read using SQLite immutable=1.
     """
-    if any(os.path.lexists(str(_REPLAY) + suffix) for suffix in ("-wal", "-shm")):
-        _fail()
-    conn = sqlite3.connect(_REPLAY.as_uri() + "?mode=ro",
-                           uri=True, timeout=0, isolation_level=None)
+    from deployment.replay_sqlite import SQLiteReplayGuard, REPLAY_FILENAME
+    # Root must validate the SAME custody and schema as UID991 admission.
+    # Its greater filesystem privileges do not establish valid runtime state.
+    guard = SQLiteReplayGuard(
+        _REPLAY, expected_directory_uid=0, expected_directory_gid=992,
+        expected_broker_uid=990, expected_executor_uid=991,
+    )
+    directory = descriptor = conn = None
     try:
+        directory = guard._open_directory()
+        guard._validate_quiescent_filesystem(directory)
+        descriptor = os.open(REPLAY_FILENAME,
+                             os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC,
+                             dir_fd=directory)
+        guard._validate_bound_file(directory, descriptor)
+        conn = sqlite3.connect(Path(f"/proc/self/fd/{descriptor}").as_uri() + "?mode=ro",
+                               uri=True, timeout=0, isolation_level=None)
+        conn.enable_load_extension(False)
         conn.execute("PRAGMA query_only=ON")
         conn.execute("PRAGMA trusted_schema=OFF")
         if conn.execute("PRAGMA journal_mode").fetchone() != ("delete",):
             _fail()
         conn.execute("BEGIN")
+        guard._validate_bound_file(directory, descriptor)
+        guard._validate_open_store(conn, require_connection_limit=False)
+        guard._validate_quiescent_filesystem(directory)
         former = conn.execute(
             "SELECT status FROM consumptions "
             "WHERE github_run_id=? AND github_run_attempt=1",
@@ -255,8 +271,21 @@ def _held_replay_evidence():
             _fail()
         # Do not release this SHARED lock before _apply publishes the cert.
         yield "absent" if not former else "finished"
+        guard._validate_quiescent_filesystem(directory)
+        guard._validate_bound_file(directory, descriptor)
+    except _CONTROL:
+        raise
+    except Exception:
+        _fail()
     finally:
-        conn.close()
+        try:
+            if conn is not None:
+                conn.close()
+        finally:
+            if descriptor is not None:
+                os.close(descriptor)
+            if directory is not None:
+                os.close(directory)
 
 
 def _check_replay() -> str:
