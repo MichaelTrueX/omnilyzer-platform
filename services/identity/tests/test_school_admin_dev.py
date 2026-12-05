@@ -4,6 +4,7 @@ Related: config/{settings,school_admin_dev_settings,school_admin_dev_urls}.py,
     identity_bff/views.py, tests/test_school_admin.py.
 No external provider, real database, host changes or live secrets are used.
 """
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -17,7 +18,7 @@ from cryptography.fernet import Fernet
 ROOT = Path(__file__).resolve().parents[1]
 MODULE = "config.school_admin_dev_settings"
 ORIGIN = "https://school-admin-dev.localhost:18444"
-ISSUER = "https://truexdevelopment.tail52e570.ts.net/realms/omnilyzer-dev"
+ISSUER = "https://truexdevelopment.tail52e570.ts.net/realms/omnilyzer-school-admin-dev"
 DSN = ("host=/run/sumlaude-school-admin-dev port=5432 dbname=sumlaude_learning "
        "user=sumlaude_school_admin_dev_bff password=synthetic-only")
 ENV = {
@@ -206,6 +207,45 @@ class PrivateSchoolAdminConfigurationTests(unittest.TestCase):
                 result=self.run_config(changes={name:value})
                 self.assertNotEqual(result.returncode,0)
                 self.assertNotIn("CONFIG_PASS",result.stdout)
+
+    def test_legacy_dev_realm_cannot_issue_school_admin_identity(self):
+        """Enforce the exact issuer for the dedicated school administrator pilot."""
+        legacy = ISSUER.removesuffix("/omnilyzer-school-admin-dev") + "/omnilyzer-dev"
+        result = self.run_config(changes={"OIDC_ISSUER": legacy})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("exact private DEV issuer and dedicated client required", result.stderr)
+
+    def test_startup_realm_template_matches_the_disabled_pilot_contract(self):
+        """Inspect the review JSON as rendered by the local test interpreter."""
+        renderer = ROOT / "ops/render_school_admin_dev_realm.py"
+        result = subprocess.run(
+            [sys.executable, "-I", "-B", "-c",
+             "import runpy,sys;sys.path.insert(0,sys.argv[1]);"
+             "runpy.run_path(sys.argv[2],run_name='__main__')",
+             str(renderer.parent), str(renderer)],
+            capture_output=True, text=True, timeout=10, check=True,
+        )
+        realm = json.loads(result.stdout)
+        self.assertEqual(realm["realm"], ISSUER.rsplit("/", 1)[1])
+        self.assertEqual(realm["sslRequired"], "all")
+        self.assertFalse(realm["registrationAllowed"])
+        client, = realm["clients"]
+        self.assertEqual(client["clientId"], ENV["OIDC_CLIENT_ID"])
+        self.assertEqual(client["redirectUris"], [ORIGIN + "/auth/callback"])
+        self.assertEqual(client["webOrigins"], [ORIGIN])
+        self.assertEqual(client["attributes"]["pkce.code.challenge.method"], "S256")
+        self.assertTrue(client["standardFlowEnabled"])
+        for flag in ("enabled", "publicClient", "implicitFlowEnabled", "directAccessGrantsEnabled",
+                     "serviceAccountsEnabled", "fullScopeAllowed"):
+            self.assertFalse(client[flag], flag)
+        self.assertNotIn("secret", client)
+        self.assertEqual(len(realm["users"]), 3)
+        for user in realm["users"]:
+            self.assertFalse(user["enabled"])
+            self.assertFalse(user["groups"])
+            self.assertNotIn("credentials", user)
+            self.assertNotIn("realmRoles", user)
+            self.assertNotIn("clientRoles", user)
 
     def test_production_module_still_rejects_private_origin_or_issuer(self):
         """The approval variable alone cannot enable the private DEV boundary."""

@@ -40,7 +40,7 @@ if SCHOOL_ADMIN_PRIVATE_DEV:
     if os.environ.get("SUMLAUDE_SCHOOL_ADMIN_PRIVATE_DEV_APPROVED") != "1":
         raise RuntimeError("private school administrator DEV configuration not approved")
 _PRIVATE_DEV_ORIGIN = "https://school-admin-dev.localhost:18444"
-_PRIVATE_DEV_ISSUER = "https://truexdevelopment.tail52e570.ts.net/realms/omnilyzer-dev"
+_PRIVATE_DEV_ISSUER = "https://truexdevelopment.tail52e570.ts.net/realms/omnilyzer-school-admin-dev"
 # Section: Preserve the active app host and require an explicit OFF-by-default
 # release flag before the SAME existing BFF may serve canonical public lessons.
 # Neither host may set Domain cookies or accept wildcard callback URLs.
