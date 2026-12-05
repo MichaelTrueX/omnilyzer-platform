@@ -26,7 +26,7 @@ AssertPathExists=/etc/sumlaude-school-admin-dev/owner-approved-go
 Type=simple
 User=sumlaude-school-admin-dev
 Group=sumlaude-school-admin-dev
-WorkingDirectory=/opt/sumlaude-school-admin-dev/releases/eacd4d33f7c0a2387aaa840a88b3c513d88e5c74/services/identity
+WorkingDirectory=/opt/sumlaude-school-admin-dev/releases/830f0d5abbf253b604fe404d086ba9ef2fad3c45/services/identity
 UMask=0077
 # Section 3: Systemd reads root-only environment files. Existing S03 db.env
 # is the only source of its DSN/HMAC pair. Never copy it to the code tree.
@@ -40,7 +40,7 @@ Environment=SUMLAUDE_CANONICAL_AUTH_ENABLED=0
 Environment=SUMLAUDE_GUARDIAN_EMAIL_ENABLED=0
 Environment="SUMLAUDE_ISSUER_DSN=dbname=disabled_admin_dev_learner"
 Environment=PRODUCT_ORIGIN=https://school-admin-dev.localhost:18444
-Environment=OIDC_ISSUER=https://truexdevelopment.tail52e570.ts.net/realms/omnilyzer-dev
+Environment=OIDC_ISSUER=https://truexdevelopment.tail52e570.ts.net/realms/omnilyzer-school-admin-dev
 Environment=OIDC_CLIENT_ID=sumlaude-school-admin-dev
 Environment=PYTHONDONTWRITEBYTECODE=1
 Environment=PYTHONNOUSERSITE=1
@@ -48,10 +48,10 @@ UnsetEnvironment=PYTHONPATH PYTHONHOME PYTHONSTARTUP GUNICORN_CMD_ARGS LD_PRELOA
 # EnvironmentFile values have priority over Environment. Require the actual
 # selected settings module; remaining scope checks are in the tested module.
 ExecStartPre=/usr/bin/test "${DJANGO_SETTINGS_MODULE}" = config.school_admin_dev_settings
-ExecStartPre=/opt/sumlaude-school-admin-dev/releases/eacd4d33f7c0a2387aaa840a88b3c513d88e5c74/.venv/bin/python manage.py check --deploy
+ExecStartPre=/opt/sumlaude-school-admin-dev/releases/830f0d5abbf253b604fe404d086ba9ef2fad3c45/.venv/bin/python manage.py check --deploy
 # Section 4: Use only the previously tested application commit. Bind loopback,
 # with access logging disabled by default; no callback query logging.
-ExecStart=/opt/sumlaude-school-admin-dev/releases/eacd4d33f7c0a2387aaa840a88b3c513d88e5c74/.venv/bin/python -m gunicorn --bind 127.0.0.1:18740 --workers 2 --timeout 30 --graceful-timeout 15 config.wsgi:application
+ExecStart=/opt/sumlaude-school-admin-dev/releases/830f0d5abbf253b604fe404d086ba9ef2fad3c45/.venv/bin/python -m gunicorn --bind 127.0.0.1:18740 --workers 2 --timeout 30 --graceful-timeout 15 config.wsgi:application
 # No automatic restart: S03 Phase A deliberately uses restart=no and an
 # ephemeral /run socket. Do not enable an automatic boot dependency.
 Restart=no

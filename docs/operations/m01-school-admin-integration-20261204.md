@@ -10,6 +10,44 @@ Related: services/identity/identity_bff/{school_admin,school_admin_views,views}.
 
 # M01 STR-015 school administrator integration
 
+
+## Separate DEV realm startup option | 5 December 2026
+
+Use the existing private Keycloak provider and the separate issuer
+`https://truexdevelopment.tail52e570.ts.net/realms/omnilyzer-school-admin-dev`
+for the dedicated school administrator pilot. The application source is
+`830f0d5abbf253b604fe404d086ba9ef2fad3c45`. The private client remains
+`sumlaude-school-admin-dev`, with PKCE S256 and the single callback
+`https://school-admin-dev.localhost:18444/auth/callback`.
+
+The source-only renderer
+[`services/identity/ops/render_school_admin_dev_realm.py`](../../services/identity/ops/render_school_admin_dev_realm.py)
+produces the credential-free startup document
+`omnilyzer-school-admin-dev-realm.json` for Keycloak's standard
+read-only import directory. The client and three synthetic users are disabled.
+S03 school authority remains off until its separate verification and approval.
+
+A disposable Keycloak 26.7.2 and PostgreSQL 16.15 test imported the separate
+realm and verified signed logins in both realms. It also verified that the
+existing synthetic realm kept its signing keys and subject during the import.
+A repeat startup preserved both identities and both sets of signing keys.
+Keycloak skips realm startup imports when that realm already exists. If the
+dedicated name is present on the target, pause the install and reconcile the
+existing identity before approving a configuration change.
+
+For persistent DEV, review the exact Keycloak image, existing database
+volume, private route and original provider configuration before running any
+startup change. Record a restorable PostgreSQL checkpoint and confirm the
+current input realm identity. After separately authorized installation, verify
+both live issuers and the original realm's existing signing keys before any
+school administrator client activation. Receive the authorized session-store
+DBA readback and provision the restricted Django session store under its
+existing reviewed procedure. M01 and S03 then verify the three synthetic
+subjects on the permanent issuer before Phase B. This entry records a candidate
+and laboratory evidence. It grants no deployment or realm activation authority.
+
+The December 4 entries below refer to the earlier shared-issuer candidate.
+
 ## Current result, 4 December 2026
 
 **Joined BFF source and synthetic PostgreSQL/Django validation complete.

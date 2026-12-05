@@ -142,7 +142,7 @@ class PrivateSchoolAdminConfigurationTests(unittest.TestCase):
         unit=(ROOT/"sumlaude-school-admin-dev.service.review").read_text()
         directives=[line for line in unit.splitlines()
                     if line and not line.startswith("#")]
-        release="/opt/sumlaude-school-admin-dev/releases/eacd4d33f7c0a2387aaa840a88b3c513d88e5c74"
+        release="/opt/sumlaude-school-admin-dev/releases/830f0d5abbf253b604fe404d086ba9ef2fad3c45"
         for value in (
                 "AssertHost=truexdevelopment",
                 "AssertPathExists=/var/lib/sumlaude-school-admin-dev/verified",
@@ -219,10 +219,7 @@ class PrivateSchoolAdminConfigurationTests(unittest.TestCase):
         """Inspect the review JSON as rendered by the local test interpreter."""
         renderer = ROOT / "ops/render_school_admin_dev_realm.py"
         result = subprocess.run(
-            [sys.executable, "-I", "-B", "-c",
-             "import runpy,sys;sys.path.insert(0,sys.argv[1]);"
-             "runpy.run_path(sys.argv[2],run_name='__main__')",
-             str(renderer.parent), str(renderer)],
+            [sys.executable, "-E", "-s", "-B", str(renderer)],
             capture_output=True, text=True, timeout=10, check=True,
         )
         realm = json.loads(result.stdout)
