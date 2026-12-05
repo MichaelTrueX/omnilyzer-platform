@@ -44,7 +44,7 @@ Actual native root read-only76-source qualification PASS; no stage install.
 
 The existing cutover operator additionally offers explicit
 `--preflight-docker29` / `--recover-docker29`, SHA256
-`d7306f10329eca21c4850f2045cab6bef7a5cb11070a6143b9bf469f5bd86f05`.
+`73d92c14e22c99b67e9c7be6b77ba0b22005b87355ebcb94d3e13158c3252a4f`.
 All old one-use modes stay historical and cannot be reused. This new mode:
 
 1. Requires exact DEV/root/operator metadata, new staged76-file closure,

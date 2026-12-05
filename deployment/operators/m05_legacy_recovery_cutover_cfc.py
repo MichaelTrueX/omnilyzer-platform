@@ -762,6 +762,9 @@ def d29_sources(*, staged):
         raise ValueError('Docker29 source inventory')
     base = D29_ROOT if staged else Path(OLD_ROOT)
     parent_trusted(base / 'deployment/analytics_first_install.py')
+    meta = base.lstat()
+    if not stat.S_ISDIR(meta.st_mode) or (meta.st_uid, meta.st_gid, stat.S_IMODE(meta.st_mode)) != (0, 0, 0o755):
+        raise ValueError('Docker29 source root metadata')
     dirs, names = [], []
     for directory, folders, files in os.walk(base, followlinks=False):
         for folder in folders:
@@ -784,6 +787,11 @@ def d29_sources(*, staged):
 
 def d29_records():
     """Bind the exact failed run; no SQLite write, expiry reset or new authority."""
+    meta = ROUTE.parent.lstat()
+    if (not stat.S_ISDIR(meta.st_mode)
+            or (meta.st_uid, meta.st_gid, stat.S_IMODE(meta.st_mode)) != (991, 991, 0o700)
+            or set(os.listdir(ROUTE.parent)) != {'transaction.json', 'slot-retirement.json', 'executions'}):
+        raise ValueError('Docker29 route directory identity or inventory changed')
     if sha(checked_read(ROUTE, uid=991, gid=991, mode=0o600)) != '284ef19a135a519d3412ff2a013ff365eae0f432bd4dd8f689e0681b7c548917':
         raise ValueError('Docker29 original route changed')
     pending = checked_read(D29_PENDING, uid=991, gid=991, mode=0o600)
