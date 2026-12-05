@@ -126,6 +126,17 @@ inactive-slot acceptance gate. Resolve the switch design and capacity for
 that gate before approving live promotion. Preserve the existing release
 path during that decision and any in-flight release.
 
+The disposable Compose lab exercises two real container replacements,
+a functional failure with verified rollback, and replay against four
+synthetic OCI images. It binds the HTTP probe to the exact running container
+and uses a unique Compose project, a loopback fixture registry and no public
+app port. Run on a dedicated Docker test host with a static amd64 BusyBox.
+
+```sh
+OMNILYZER_DIRECT_COMPOSE_LAB=1 python3 -B -m unittest \
+  deployment.tests.test_analytics_direct_compose_lab
+```
+
 Pilot acceptance on authorized hosts requires two ordinary versions through
 the same operator, one failed DEV functional probe with verified rollback,
 and rejection of duplicate or ambiguous operations. Record elapsed time,

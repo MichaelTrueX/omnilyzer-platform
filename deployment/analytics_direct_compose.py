@@ -64,8 +64,8 @@ class AnalyticsProdCompose:
         """Bind every invocation of this adapter to PROD."""
         return "prod"
 
-    def __init__(self, functional_probe: Callable[[], bool]) -> None:
-        """Require an installed functional probe which owns its authentication."""
+    def __init__(self, functional_probe: Callable[[str], bool]) -> None:
+        """Require a probe scoped to the given container and its own authentication."""
         self._functional_probe = functional_probe
         self._runner = SubprocessCommandRunner()
 
@@ -98,8 +98,8 @@ class AnalyticsProdCompose:
         for digest in (candidate, previous):
             self._image_id(IMAGE_PREFIX + validate_digest(digest))
 
-    def observed_digest(self) -> str:
-        """Bind the sole service container to its OCI reference, even after a known exit."""
+    def _observe(self) -> tuple[str, str, str]:
+        """Bind the sole service container and its state to a local OCI reference."""
         container = self._docker(
             "ps", "--all", "--no-trunc", "--filter", f"label=com.docker.compose.project={PROJECT}",
             "--filter", f"label=com.docker.compose.service={SERVICE}", "--format", "{{.ID}}",
@@ -115,7 +115,11 @@ class AnalyticsProdCompose:
         digest = validate_digest(details[0].removeprefix(IMAGE_PREFIX))
         if self._image_id(details[0]) != details[1]:
             raise DirectReleaseHold("Analytics container image ID differs from local signed image")
-        return digest
+        return container, digest, details[2]
+
+    def observed_digest(self) -> str:
+        """Identify the current service image even after a known container exit."""
+        return self._observe()[1]
 
     def activate(self, digest: str) -> None:
         """Replace only the fixed service with a locally available digest."""
@@ -127,6 +131,13 @@ class AnalyticsProdCompose:
             image=image, timeout=90,
         )
 
-    def check(self) -> bool:
-        """Run the separately installed bounded readiness and user-journey check."""
-        return self._functional_probe() is True
+    def check(self, expected_digest: str) -> bool:
+        """Check the exact digest and container before and after the functional probe."""
+        observed = self._observe()
+        container, digest, status = observed
+        return (
+            digest == validate_digest(expected_digest)
+            and status == "running"
+            and self._functional_probe(container) is True
+            and self._observe() == observed
+        )

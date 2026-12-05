@@ -82,8 +82,8 @@ class Runtime(Protocol):
     def activate(self, digest: str) -> None:
         """Replace the fixed Analytics container using the digest already present."""
 
-    def check(self) -> bool:
-        """Check the live Analytics user journey and readiness with a bounded probe."""
+    def check(self, expected_digest: str) -> bool:
+        """Check the user journey and readiness for the exact expected image."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -190,7 +190,7 @@ def _release_locked(
             return ReleaseResult(existing[1], existing[2], replayed=True)
         _require_current_approval(approval)
         runtime.verify_images(approval.candidate_digest, approval.previous_digest)
-        if runtime.observed_digest() != approval.previous_digest or runtime.check() is not True:
+        if runtime.check(approval.previous_digest) is not True:
             raise DirectReleaseHold("the approved rollback version is not live and healthy")
         _require_current_approval(approval)
         with journal:
@@ -217,11 +217,11 @@ def _activate(runtime: Runtime, approval: ReleaseApproval) -> ReleaseResult:
     runtime.activate(approval.candidate_digest)
     if runtime.observed_digest() != approval.candidate_digest:
         raise DirectReleaseHold("unexpected active digest after candidate activation")
-    if runtime.check() is True:
+    if runtime.check(approval.candidate_digest) is True:
         return ReleaseResult("deployed", approval.candidate_digest)
     if runtime.observed_digest() != approval.candidate_digest:
         raise DirectReleaseHold("active digest changed before rollback")
     runtime.activate(approval.previous_digest)
-    if runtime.observed_digest() != approval.previous_digest or runtime.check() is not True:
+    if runtime.check(approval.previous_digest) is not True:
         raise DirectReleaseHold("rollback could not be verified")
     return ReleaseResult("rolled_back", approval.previous_digest)

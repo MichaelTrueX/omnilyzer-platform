@@ -116,8 +116,9 @@ class AnalyticsDirectReleaseTest(unittest.TestCase):
         self.runtime = AnalyticsProdCompose(self.functional_probe)
         self.runtime._runner = self.docker
 
-    def functional_probe(self):
+    def functional_probe(self, container):
         """Mark only the selected fixture image unhealthy."""
+        assert container == self.docker.container
         return self.docker.image not in {
             IMAGE_PREFIX + str(self.unhealthy), IMAGE_PREFIX + str(self.docker.exit_digest),
         }
@@ -294,3 +295,23 @@ class AnalyticsDirectReleaseTest(unittest.TestCase):
         self.assertEqual(result.outcome, "rolled_back")
         self.assertEqual(result.verified_digest, digest("a"))
         self.assertEqual(self.docker.switches, [digest("b"), digest("a")])
+
+
+    def test_functional_success_from_a_replaced_container_is_rejected(self):
+        """A successful response cannot survive a service identity change."""
+        def replaced(container):
+            """Simulate replacement during the admitted probe."""
+            self.assertEqual(container, self.docker.container)
+            self.docker.container = "e" * 64
+            return True
+
+        self.runtime._functional_probe = replaced
+        self.assertFalse(self.runtime.check(digest("a")))
+
+
+    def test_unexpected_running_digest_cannot_pass_functional_check(self):
+        """Reject an image replacement before using its successful response."""
+        self.docker.image = IMAGE_PREFIX + digest("b")
+        with patch.object(self.runtime, "_functional_probe") as probe:
+            self.assertFalse(self.runtime.check(digest("a")))
+            probe.assert_not_called()
