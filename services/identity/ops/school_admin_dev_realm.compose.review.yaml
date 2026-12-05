@@ -1,0 +1,13 @@
+# File: services/identity/ops/school_admin_dev_realm.compose.review.yaml
+# Purpose: Declare the additional disabled school admin realm import for private DEV review.
+# Related: ops/keycloak_private_dev.py, ops/render_school_admin_dev_realm.py,
+# and docs/operations/m01-school-admin-integration-20261204.md.
+services:
+  keycloak:
+    volumes:
+      - type: bind
+        source: ./omnilyzer-school-admin-dev-realm.json
+        target: /opt/keycloak/data/import/omnilyzer-school-admin-dev-realm.json
+        read_only: true
+        bind:
+          create_host_path: false

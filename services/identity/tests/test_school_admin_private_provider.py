@@ -66,21 +66,32 @@ class PrivateProviderTests(unittest.TestCase):
             env = ("KEYCLOAK_DB_PASSWORD=" + "x"*48 + "\n"
                    "KEYCLOAK_BOOTSTRAP_ADMIN_USERNAME=dev-operator\n"
                    "KEYCLOAK_BOOTSTRAP_ADMIN_PASSWORD=" + "y"*48 + "\n")
-            for name, value in ((".env", env), ("realm.json", json.dumps(m.provider.realm("z"*48))),
-                                ("compose.yaml", m.provider.COMPOSE)):
-                f = root/name
-                f.write_text(value)
-                f.chmod(0o600)
-            with mock.patch.object(m.provider, "BASE", root):
+            # Exercise real custody metadata while keeping dummy credential bytes in memory.
+            for name in (".env", "realm.json", "compose.yaml"):
+                (root / name).touch(mode=0o600, exist_ok=False)
+            (root / "compose.yaml").write_text(m.provider.COMPOSE, encoding="utf-8")
+            fixture_bytes = {
+                root / ".env": env.encode("ascii"),
+                root / "realm.json": json.dumps(m.provider.realm("z"*48)).encode("utf-8"),
+            }
+            with mock.patch.object(m.provider, "BASE", root), \
+                    mock.patch.object(Path, "read_bytes", autospec=True,
+                                      side_effect=fixture_bytes.__getitem__) as read:
                 original, realm, candidate, entries = m.startup_inputs()
-                self.assertEqual(original, env.encode())
+                self.assertEqual(original, fixture_bytes[root / ".env"])
+                self.assertEqual(realm, fixture_bytes[root / "realm.json"])
                 self.assertNotIn(b"--import-realm", candidate)
                 self.assertNotIn(b"./realm.json:", candidate)
                 self.assertIn(b'command: ["start"]', candidate)
                 self.assertEqual(entries["KEYCLOAK_BOOTSTRAP_ADMIN_USERNAME"], "dev-operator")
-                (root/".env").write_text(env+"COMPOSE_PROJECT_NAME=other\n")
+                fixture_bytes[root / ".env"] += b"COMPOSE_PROJECT_NAME=other\n"
                 with self.assertRaisesRegex(RuntimeError, "ENV_KEY_SET"):
                     m.startup_inputs()
+                (root / ".env").chmod(0o640)
+                read.reset_mock()
+                with self.assertRaisesRegex(RuntimeError, "CUSTODY"):
+                    m.startup_inputs()
+                read.assert_not_called()
 
     def test_wrong_host_denied(self):
         """Never inspect or access provider custody on a production host."""

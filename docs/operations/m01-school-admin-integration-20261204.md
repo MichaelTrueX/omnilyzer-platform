@@ -27,6 +27,13 @@ produces the credential-free startup document
 read-only import directory. The client and three synthetic users are disabled.
 S03 school authority remains off until its separate verification and approval.
 
+The [draft Compose overlay](../../services/identity/ops/school_admin_dev_realm.compose.review.yaml)
+adds the rendered JSON as a second read-only import mount next to the
+existing realm file. The rendered file must exist beside the base Compose
+file before a reviewed operator uses the overlay. A missing source file
+is a configuration error. Validate the combined Compose configuration
+against the existing provider definition before authorizing a startup.
+
 A disposable Keycloak 26.7.2 and PostgreSQL 16.15 test imported the separate
 realm and verified signed logins in both realms. It also verified that the
 existing synthetic realm kept its signing keys and subject during the import.
