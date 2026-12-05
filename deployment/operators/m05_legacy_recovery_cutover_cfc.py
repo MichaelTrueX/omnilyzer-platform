@@ -2,7 +2,7 @@
 """File: /usr/local/libexec/omnilyzer-m05-legacy-recovery-cutover-cfc.py
 Purpose: Single-use fail-closed DEV source recovery switch to approved
          cfc274 source only after root-attested legacy0.16.0 OAT certificate.
-Related: PR316 d4366d8f4352690173d9452223e84827b102be70, Issue #281,
+Related: PR316 baa5e1ded66343fd1c2a257771e1e76bd5a86897, Issue #281,
          deployment/analytics_executor_service_config.py, Task014 broker/socket.
 Sections: fixed inputs; source verification; rollback backup; atomic install;
           service cutover; automatic rollback and durable one-use receipt.
@@ -24,22 +24,22 @@ import subprocess
 import sys
 
 # Section: immutable expected source and two config/two service destinations.
-SHA = "d4366d8f4352690173d9452223e84827b102be70"
+SHA = "baa5e1ded66343fd1c2a257771e1e76bd5a86897"
 SOURCE = Path("/opt/omnilyzer/deployment/analytics-app-release-" + SHA)
 OPERATOR = Path("/usr/local/libexec/omnilyzer-m05-legacy-recovery-cutover-cfc.py")
-REVIEW = Path("/home/omnigpt/repos/omnilyzer-platform/.delivery/m05-pr316-recovery-cutover-d436-20261205/payload")
+REVIEW = Path("/home/omnigpt/repos/omnilyzer-platform/.delivery/m05-pr316-recovery-cutover-baa5-20261205/payload")
 JOURNAL = Path("/opt/omnilyzer/deployment/.m05-ordinary-cutover-" + SHA)
 OLD_ROOT = "/opt/omnilyzer/deployment/analytics-app-release-330f3255f0067b9ddbe30d50466830bd71a55a11"
 NEW_ROOT = str(SOURCE)
 PLAN = (
     ("/etc/omnilyzer/deployment/broker/analytics.json",
-     "b2596357c3d4fbae633fd0a4bf98838450006c83ae92917425ef74b9109293ab", 0o640, 990),
+     "c818558e626ca871945519cbb2299180749badc1b051dd206c44d1b0b5af6980", 0o640, 990),
     ("/etc/omnilyzer/deployment/dev/analytics-executor.json",
-     "b2596357c3d4fbae633fd0a4bf98838450006c83ae92917425ef74b9109293ab", 0o640, 991),
+     "c818558e626ca871945519cbb2299180749badc1b051dd206c44d1b0b5af6980", 0o640, 991),
     ("/etc/systemd/system/omnilyzer-deployment-broker.service.d/analytics-v2-source.conf",
-     "901b495f6ed58357e07bb987ceecb5495aa42bedadf187a071798a91af9146a0", 0o644, 0),
+     "329a545dad0d4224adf9c073ddc7c3693a08bdef129a694576d8017cb6c77fe7", 0o644, 0),
     ("/etc/systemd/system/omnilyzer-deployment-analytics-executor.service.d/analytics-v2-source.conf",
-     "2b8f1ae61bddfbc05c28c4e8dbf3300086f0ff6d84b18f077e135f6d591c7253", 0o644, 0),
+     "b41e7816b650e55c9193404760216e94810882c080cb1b29f72d0759b5750fac", 0o644, 0),
 )
 BROKER = "omnilyzer-deployment-broker.service"
 EXECUTOR = "omnilyzer-deployment-analytics-executor.service"
@@ -225,9 +225,9 @@ ROUTE = Path("/var/lib/omnilyzer/deployment/analytics-route/transaction.json")
 CERT = Path("/var/lib/omnilyzer/deployment/analytics-route/executions/legacy-completion-" + LEGACY_SHA + ".json")
 REPLAY = Path("/var/lib/omnilyzer/deployment/authority/replay.sqlite3")
 MANIFEST = Path(
-    "/home/omnigpt/repos/omnilyzer-platform/.delivery/m05-pr316-source-stage-d436-20261205/manifest.json"
+    "/home/omnigpt/repos/omnilyzer-platform/.delivery/m05-pr316-source-stage-baa5-20261205/manifest.json"
 )
-MANIFEST_SHA = "c634ca71eac56e76560e53d30fac3148c41158bd283677c626254f0e78d98a9c"
+MANIFEST_SHA = "5d26b33b72858c05a184f71bc6af0a1c37a77fbf09b41453866ea5af20c6904a"
 BASE_SHA = "330f3255f0067b9ddbe30d50466830bd71a55a11"
 
 

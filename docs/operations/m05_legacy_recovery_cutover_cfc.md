@@ -111,3 +111,7 @@ Current target de66cb459eaeb801e52e8346643dacb98b9d61dc, manifest SHA256 b08bfb4
 ## Current corrected source (5 December 2026)
 
 Earlier target and availability statements are historical. The source candidate is `d4366d8f4352690173d9452223e84827b102be70`; manifest SHA256 is `c634ca71eac56e76560e53d30fac3148c41158bd283677c626254f0e78d98a9c`. The new source-only review files live under `.delivery/m05-pr316-recovery-cutover-d436-20261205`; see Issue #281 for actual DEV status. No root operation is authorized by these files.
+
+## Bounded probe correction
+
+Source target `baa5e1ded66343fd1c2a257771e1e76bd5a86897` supersedes the previous target. Manifest SHA256 `5d26b33b72858c05a184f71bc6af0a1c37a77fbf09b41453866ea5af20c6904a`. Source-only handoff; no root operation is authorized.

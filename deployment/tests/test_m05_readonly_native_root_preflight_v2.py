@@ -18,7 +18,7 @@ import unittest
 from unittest.mock import patch
 
 REPO = Path(__file__).resolve().parents[2]
-REVIEW=Path("/home/omnigpt/repos/omnilyzer-platform/.delivery/m05-pr316-source-stage-d436-20261205")
+REVIEW=Path("/home/omnigpt/repos/omnilyzer-platform/.delivery/m05-pr316-source-stage-baa5-20261205")
 SOURCE=REPO
 REPO_OPERATOR=REPO/"deployment/operators/m05_readonly_native_root_preflight_v2.py"
 PATH=REPO_OPERATOR if REPO_OPERATOR.is_file() else REVIEW/"m05_readonly_native_root_preflight_v2.py"
@@ -104,7 +104,7 @@ class SplitNativeRootReadOnlyReviewTests(unittest.TestCase):
 
     def test_exact_stage_digest_bound(self):
         self.assertEqual(hashlib.sha256(self.m.STAGE.read_bytes()).hexdigest(),self.m.OP_SHA)
-        self.assertEqual(self.m.OP_SHA,"2b98d37ea8c068502f0e864e30c107a5b869e45b9d7933bfd802de52bd9e1e8e")
+        self.assertEqual(self.m.OP_SHA,"64f5b53b7a687f2e93253d152ee1b3e78bec1e9011808dd5d6c658d44113aab0")
 
 if __name__=="__main__":
     unittest.main(verbosity=2)
