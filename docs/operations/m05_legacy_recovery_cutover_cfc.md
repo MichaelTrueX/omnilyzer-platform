@@ -1,6 +1,95 @@
 # M05 Task14B P0: DEV-only recovery-aware immutable source cutover
 
-Status: SOURCE ONLY, DRAFT, INDEPENDENT M04 ROOT QA OUTSTANDING. This document does not authorize any root operation, source switch, Task014 retry or PROD change.
+Status: signed0.16.0 boot baseline recovered; baa5 runtime source staged and
+legacy certificate created. The new five-file boot cutover remains SOURCE ONLY
+and requires its exact-source policy decision and workflow-rotation authority.
+This document grants no root operation, Task014 dispatch or PROD change.
+
+## Actual recovery and next exact cutover — 5 December 2026
+
+The Product Owner accepted a bounded policy-level alternative for the exact
+c401 baseline sources and previously approved maintenance scope. The technical
+reviewer is the authoring Codex M05 agent, not an independent reviewer. Root
+operator `d2564ced…` was installed by exact GitHub hash and run once. It returned
+`M05_SIGNED_0160_BASELINE_RECOVERED_NOT_TASK014_ACCEPTANCE`. Private 3141
+`/readyz`, `/livez` and `/` returned HTTP200. The original signed0.16.0 green
+CID/image now uses static `172.20.0.4`, original blue `.3`, PostgreSQL `.2`;
+all CIDs, images, aliases, secrets and original database volume were preserved.
+RootlessKit retains Canary id2 and has exact private green3141 id3, no3142.
+The supervisor is active/running with installed SHA256
+`5beeb389202fdca0ecefb445ae3bbec0af1f951c077651666ff24bad87ee5495`.
+Root0700 custody `.m05-dev-boot-baseline-20261205` contains root0600
+`BASELINE_RECOVERED.json` SHA256
+`d380d0b2d79cb648908b961b21a04271f05835841a53f27e00dd93e5a66c71ac`.
+
+The exact PR317 source-stage operator `64f5b53b…` is now correctly owned by
+PR317 commit `1441aaaa167a8882b489c6b2b43804ff0a3c3c69`; moving its previously
+reviewed bytes back from PR318 leaves the full stack tree unchanged. Its real
+root `--check` and `--stage` passed. The immutable root-owned baa5 source tree
+contains exactly76 files with manifest SHA256
+`5d26b33b72858c05a184f71bc6af0a1c37a77fbf09b41453866ea5af20c6904a`.
+Only the executor and route-journal runtime modules differ from baseline330f.
+The exact baa5 legacy migration `df880822…` passed real root preflight and ran
+once. Its new root:9910440 completion certificate has SHA256
+`32f36a688022d1ceafb2a101682c73c28bcc1470e9c087c92b18336079a1def6`.
+Original final/OAT receipts, journal and replay remain unchanged. Services
+still select330f: broker/executor inactive/success; socket inactive/disabled.
+Staged source and certificate do not establish actual Task014 acceptance.
+
+The historical four-file cutover below requires a failed executor/socket and
+active broker, so it correctly rejects this root-receipted boot state. The
+same operator now has explicit `--preflight-boot` / `--switch-boot` modes;
+there is no generic inactive-unit fallback. Admission requires the exact
+root recovery receipt, installed supervisor, all16 reviewed unit properties,
+all76 source hashes, original OAT and root certificate, unchanged consumed
+run44890393889 and the actual UID991 signed0.16.0 route. Boot mode never calls
+reset-failed. It preserves the healthy loopback while selecting baa5 source
+and starting the existing socket/broker. Any failure restores every selected
+preimage and original330f selection. It keeps broker/socket inactive and
+rechecks the complete root boot boundary before recording
+`ROLLBACK_TO_330F_BOOT_BASELINE`; uncertain restoration records
+`ROLLBACK_UNVERIFIED_HOLD` and retains custody.
+
+A separate real authority mismatch was found: GitHub main is now
+`0a11c9475c94a819cd6b9464dc9b25075fb9d68d`, but all three installed broker and
+product configs require workflow630db1. GitHub compare630db1...0a11 shows one
+commit changing **only AGENTS.md**; workflow, deployment and release bytes
+are identical. A new dispatch from main would otherwise fail OIDC admission.
+The explicit boot plan proposes one atomic five-file transition: the same
+two product configs and two WorkingDirectory drop-ins plus shared broker
+`dev.json`. It rotates only `expected_workflow_sha` from630db1 to exact0a11
+in the shared config and preserves every other field, UID/GID and trust pin.
+The product configs additionally select the reviewed baa5 runtime and its
+two changed hashes. Canary deployment/configuration and traffic are untouched.
+
+Prepared, user-owned0400 review payloads are separate from the historical
+payloads: `.delivery/m05-pr316-recovery-cutover-boot-baa5-20261205/payload`.
+The five exact destinations and target SHA256s are:
+
+| Destination | SHA256 |
+| --- | --- |
+| `/etc/omnilyzer/deployment/broker/analytics.json` | `7d895575ab219e8bc8d35182f4013c10a6fede4d22145cba0210ea0352eb79ef` |
+| `/etc/omnilyzer/deployment/dev/analytics-executor.json` | `7d895575ab219e8bc8d35182f4013c10a6fede4d22145cba0210ea0352eb79ef` |
+| broker `analytics-v2-source.conf` | `329a545dad0d4224adf9c073ddc7c3693a08bdef129a694576d8017cb6c77fe7` |
+| executor `analytics-v2-source.conf` | `b41e7816b650e55c9193404760216e94810882c080cb1b29f72d0759b5750fac` |
+| `/etc/omnilyzer/deployment/broker/dev.json` | `87a550bb13c12106c405e4756ad3590a87698e74d5c224c991bc52866368ddaa` |
+
+This new workflow authority rotation and exact boot cutover are **not yet
+approved or performed**. The existing c401 baseline decision does not silently
+approve new trust-anchor bytes. The Product Owner owns that precise decision
+and exact-source policy alternative; compensating controls are pinned
+preimages/payloads, negative boundary tests, complete native read-only
+component admission, durable rollback custody and actual post-switch source,
+private health and socket checks. A separately approved fresh Task014 run
+still requires every checklist prerequisite. Reuse immutable Task01344025756074
+image `sha256:c155f1083fdc40da14f55123b45adde82d81491a7d39ec6c81fe22d9d64853a6`;
+never rerun consumed44890393889, reset replay, rebuild or re-sign. PROD stays
+behind separate explicit approval after real DEV acceptance.
+
+## Historical diagnosis and qualification preceding those outcomes
+
+Statements below describe their dated pre-install state; the actual outcome
+above supersedes their availability and installation status.
 
 ## Current native diagnosis and supervisor correction — 5 December 2026
 

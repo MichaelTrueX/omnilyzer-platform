@@ -1,14 +1,17 @@
 #!/usr/bin/python3 -I
 """File: /usr/local/libexec/omnilyzer-m05-legacy-recovery-cutover-cfc.py
 Purpose: Single-use fail-closed DEV source recovery switch to approved
-         cfc274 source only after root-attested legacy0.16.0 OAT certificate.
+         baa5 source only after root-attested legacy0.16.0 OAT certificate.
 Related: PR316 baa5e1ded66343fd1c2a257771e1e76bd5a86897, Issue #281,
          deployment/analytics_executor_service_config.py, Task014 broker/socket.
-Sections: fixed inputs; source verification; rollback backup; atomic install;
+Sections: fixed historical and boot inputs; source verification; rollback backup; atomic install;
           service cutover; automatic rollback and durable one-use receipt.
 Does not deploy a container, bypass Task014 OIDC/signature checks, change
 Nginx Compose, mutate Docker/Postgres or authorize PROD.
 Source-only DRAFT, not independently approved or installed for root use.
+The boot mode additionally binds the shared and product workflow authorities
+to exact reviewed main0a11. It requires separate owner authority for that
+rotation and never dispatches a workflow itself.
 """
 from __future__ import annotations
 
@@ -23,7 +26,7 @@ import stat
 import subprocess
 import sys
 
-# Section: immutable expected source and two config/two service destinations.
+# Section: immutable source; historical four-file or explicit boot five-file plan.
 SHA = "baa5e1ded66343fd1c2a257771e1e76bd5a86897"
 SOURCE = Path("/opt/omnilyzer/deployment/analytics-app-release-" + SHA)
 OPERATOR = Path("/usr/local/libexec/omnilyzer-m05-legacy-recovery-cutover-cfc.py")
@@ -45,6 +48,22 @@ BROKER = "omnilyzer-deployment-broker.service"
 EXECUTOR = "omnilyzer-deployment-analytics-executor.service"
 SOCKET = "omnilyzer-deployment-analytics-executor.socket"
 ERROR = "M05_CFC_LEGACY_RECOVERY_CUTOVER_HOLD"
+BOOT_CUSTODY = Path('/var/lib/omnilyzer/deployment/.m05-dev-boot-baseline-20261205')
+BOOT_RECEIPT_SHA = 'd380d0b2d79cb648908b961b21a04271f05835841a53f27e00dd93e5a66c71ac'
+BOOT_SUPERVISOR = Path('/opt/omnilyzer/deployment/analytics-loopback/analytics_loopback_successor_supervisor.py')
+BOOT_SUPERVISOR_SHA = '5beeb389202fdca0ecefb445ae3bbec0af1f951c077651666ff24bad87ee5495'
+BOOT_WORKFLOW = '0a11c9475c94a819cd6b9464dc9b25075fb9d68d'
+BOOT_REVIEW = Path('/home/omnigpt/repos/omnilyzer-platform/.delivery/m05-pr316-recovery-cutover-boot-baa5-20261205/payload')
+CORE_BROKER_CONFIG = '/etc/omnilyzer/deployment/broker/dev.json'
+CORE_BROKER_OLD_SHA = '95b9411fb5bc5e3a17d393b45b78271d7e9bf1ca95c423f87999e5535061b1d1'
+# One explicit source+workflow transaction after the accepted boot recovery.
+# The historical four-file/630 workflow path remains unchanged.
+BOOT_PLAN = (
+    (PLAN[0][0], '7d895575ab219e8bc8d35182f4013c10a6fede4d22145cba0210ea0352eb79ef', 0o640, 990),
+    (PLAN[1][0], '7d895575ab219e8bc8d35182f4013c10a6fede4d22145cba0210ea0352eb79ef', 0o640, 991),
+    PLAN[2], PLAN[3],
+    (CORE_BROKER_CONFIG, '87a550bb13c12106c405e4756ad3590a87698e74d5c224c991bc52866368ddaa', 0o640, 990),
+)
 
 
 # Section: require exact now-confirmed 330f protected config preimage bytes.
@@ -123,24 +142,42 @@ def load_json(raw: bytes) -> dict[str, object]:
     return result
 
 
+def verify_shared_workflow_delta(old: bytes, new: bytes) -> None:
+    """After exact raw SHA admission, preserve every shared C32H field."""
+    cfg, desired = load_json(old), load_json(new)
+    if (set(cfg) != set(desired)
+            or {key for key in cfg if cfg[key] != desired[key]} != {'expected_workflow_sha'}
+            or cfg.get('expected_workflow_sha') != '630db1ae5a05a691493764637e066e487f52f599'
+            or desired.get('expected_workflow_sha') != BOOT_WORKFLOW):
+        raise ValueError('unapproved shared broker workflow delta')
+
+
 # Section: verify all source hash claims against installed SHA root.
-def verify_source_and_inputs() -> tuple[tuple[Path, bytes, bytes, int, int], ...]:
+def verify_source_and_inputs(*, recovered_boot: bool = False) -> tuple[tuple[Path, bytes, bytes, int, int], ...]:
     """Reject a changed signed-source selection, review input or preexisting slot."""
     parent_trusted(SOURCE / "deployment/analytics_executor.py")
     st = SOURCE.lstat()
     if not stat.S_ISDIR(st.st_mode) or st.st_uid != 0 or st.st_gid != 0 or stat.S_IMODE(st.st_mode) != 0o755:
         raise ValueError("untrusted installed source")
+    if type(recovered_boot) is not bool:
+        raise ValueError('invalid source/workflow selection')
     originals = []
-    for dest_str, expected, mode, gid in PLAN:
+    for dest_str, expected, mode, gid in (BOOT_PLAN if recovered_boot else PLAN):
         dest = Path(dest_str)
         parent_trusted(dest)
-        review_path = REVIEW / dest_str.lstrip("/")
+        review_path = (BOOT_REVIEW if recovered_boot else REVIEW) / dest_str.lstrip("/")
         new = checked_read(review_path, uid=1005, gid=1005, mode=0o400)
         if sha(new) != expected:
             raise ValueError("review artifact hash mismatched")
         old = checked_read(dest, uid=0, gid=gid, mode=mode)
-        if sha(old) != EXPECTED_OLD[dest_str]:
+        if sha(old) != (CORE_BROKER_OLD_SHA if dest_str == CORE_BROKER_CONFIG else EXPECTED_OLD[dest_str]):
             raise ValueError("existing protected predecessor bytes changed")
+        if dest_str == CORE_BROKER_CONFIG:
+            if not recovered_boot:
+                raise ValueError('unapproved shared broker workflow delta')
+            verify_shared_workflow_delta(old, new)
+            originals.append((dest, old, new, mode, gid))
+            continue
         if dest_str.endswith(".json"):
             cfg = load_json(old)
             if (
@@ -149,13 +186,15 @@ def verify_source_and_inputs() -> tuple[tuple[Path, bytes, bytes, int, int], ...
                 or cfg["schema_version"] != 4
                 or cfg.get("reviewed_installed_commit") != ORIGINAL_SOURCE
                 or cfg.get("owner_authorized_ordinary_successor") is not True
+                or cfg.get('expected_workflow_sha') != '630db1ae5a05a691493764637e066e487f52f599'
             ):
                 raise ValueError("untrusted existing source config generation")
             desired = load_json(new)
             if (
                 set(desired) != set(cfg)
                 or {key for key in desired if cfg.get(key) != desired[key]}
-                    != {"reviewed_installed_commit", "source_sha256"}
+                    != ({"reviewed_installed_commit", "source_sha256", "expected_workflow_sha"}
+                        if recovered_boot else {"reviewed_installed_commit", "source_sha256"})
                 or set(desired.get("source_sha256", {}))
                     != set(cfg["source_sha256"])
                 or any(
@@ -174,7 +213,8 @@ def verify_source_and_inputs() -> tuple[tuple[Path, bytes, bytes, int, int], ...
                 or desired.get("schema_version") != 4
                 or desired.get("reviewed_installed_commit") != SHA
                 or desired.get("owner_authorized_ordinary_successor") is not True
-                or desired.get("expected_workflow_sha") != "630db1ae5a05a691493764637e066e487f52f599"
+                or desired.get("expected_workflow_sha") != (BOOT_WORKFLOW if recovered_boot
+                    else "630db1ae5a05a691493764637e066e487f52f599")
             ):
                 raise ValueError("unapproved generation4 config")
             # Every advertised source byte must match the immutable installed root.
@@ -426,6 +466,42 @@ def existing_failed_executor_boundary() -> None:
     ):
         raise ValueError("incident state unexpectedly changed; do not switch")
 
+
+def recovered_boot_executor_boundary() -> None:
+    """Admit only the separately authorized and root-receipted boot baseline.
+
+    This is not a generic inactive-unit fallback. The historical failed
+    incident path above stays unchanged and cannot silently select this mode.
+    The complete source/OAT/certificate/replay/live-route checks still apply.
+    """
+    receipt = BOOT_CUSTODY / 'BASELINE_RECOVERED.json'
+    parent_trusted(receipt)
+    meta = BOOT_CUSTODY.lstat()
+    if (not stat.S_ISDIR(meta.st_mode)
+            or (meta.st_uid, meta.st_gid, stat.S_IMODE(meta.st_mode)) != (0, 0, 0o700)
+            or sha(checked_read(receipt, uid=0, gid=0, mode=0o600)) != BOOT_RECEIPT_SHA):
+        raise ValueError('approved boot recovery receipt unavailable')
+    parent_trusted(BOOT_SUPERVISOR)
+    if sha(checked_read(BOOT_SUPERVISOR, uid=0, gid=0, mode=0o644,
+                        maximum=32768)) != BOOT_SUPERVISOR_SHA:
+        raise ValueError('boot supervisor source changed')
+    for unit, expected in (
+        (BROKER, ('inactive', 'dead', 'success', 'static')),
+        (EXECUTOR, ('inactive', 'dead', 'success', 'static')),
+        (SOCKET, ('inactive', 'dead', 'success', 'disabled')),
+        ('omnilyzer-analytics-loopback.service', ('active', 'running', 'success', 'enabled')),
+    ):
+        result = subprocess.run(
+            ('/usr/bin/systemctl', 'show', unit, '-p', 'ActiveState', '-p', 'SubState',
+             '-p', 'Result', '-p', 'UnitFileState'),
+            check=True, timeout=10, capture_output=True, text=True,
+            stdin=subprocess.DEVNULL,
+        )
+        observed = dict(line.split('=', 1) for line in result.stdout.splitlines())
+        keys = ('ActiveState', 'SubState', 'Result', 'UnitFileState')
+        if set(observed) != set(keys) or tuple(observed[k] for k in keys) != expected:
+            raise ValueError('unreviewed recovered boot service state')
+
 # Section: tightly bounded systemd controls.
 def systemctl(*args: str) -> None:
     """Invoke fixed systemctl actions and fail on errors."""
@@ -540,14 +616,18 @@ def journal(originals: tuple[tuple[Path, bytes, bytes, int, int], ...]) -> None:
                      "new_sha256": sha(new), "gid": gid, "mode": mode}
                     for path, old, new, mode, gid in originals],
     }, sort_keys=True).encode(), gid=0, mode=0o600)
-    # Commit all four preimages and their names BEFORE stopping broker.
+    # Commit every selected preimage and its name BEFORE stopping broker.
     fsync_rollback_custody()
 
 
 # Section: atomic source selection, bounded service outage and automatic rollback.
-def cutover(originals: tuple[tuple[Path, bytes, bytes, int, int], ...]) -> None:
-    """Switch four files only after ROOT legacy attestation; fail closed."""
-    existing_failed_executor_boundary()
+def cutover(originals: tuple[tuple[Path, bytes, bytes, int, int], ...], *,
+            recovered_boot: bool = False) -> None:
+    """Switch the exact selected plan after ROOT legacy attestation; fail closed."""
+    if type(recovered_boot) is not bool:
+        raise ValueError('invalid recovery boundary selection')
+    boundary = recovered_boot_executor_boundary if recovered_boot else existing_failed_executor_boundary
+    boundary()
     stable_legacy_state()
     journal(originals)
     try:
@@ -561,8 +641,9 @@ def cutover(originals: tuple[tuple[Path, bytes, bytes, int, int], ...]) -> None:
         # This reset is permissible only after the exact root-certificate
         # and full owner/OAT/replay/source checks. Never reset an unknown
         # failure or re-consume a previous Task014 JTI.
-        systemctl("reset-failed", EXECUTOR)
-        systemctl("reset-failed", SOCKET)
+        if not recovered_boot:
+            systemctl("reset-failed", EXECUTOR)
+            systemctl("reset-failed", SOCKET)
         systemctl("start", SOCKET)
         systemctl("start", BROKER)
         if not (active(SOCKET) and active(BROKER) and active("omnilyzer-analytics-loopback.service")):
@@ -589,9 +670,13 @@ def cutover(originals: tuple[tuple[Path, bytes, bytes, int, int], ...]) -> None:
                     raise ValueError("old protected configuration not restored")
             if active(SOCKET) or active(EXECUTOR):
                 raise ValueError("previously failed socket/executor not fail-closed")
-            systemctl("start", BROKER)
+            if not recovered_boot:
+                systemctl("start", BROKER)
             verify_service_selection(OLD_ROOT)
-            write_exclusive(JOURNAL / "ROLLBACK_TO_330F_FAILCLOSED",
+            if recovered_boot:
+                recovered_boot_executor_boundary()
+            write_exclusive(JOURNAL / ("ROLLBACK_TO_330F_BOOT_BASELINE" if recovered_boot
+                                       else "ROLLBACK_TO_330F_FAILCLOSED"),
                             SHA.encode(), gid=0, mode=0o600)
             fsync_rollback_custody()
         except BaseException as failure:
@@ -612,7 +697,7 @@ def cutover(originals: tuple[tuple[Path, bytes, bytes, int, int], ...]) -> None:
 
 def main(argv: list[str]) -> None:
     """Allow only root preflight and one irreversible tracked source cutover."""
-    if argv not in (["--preflight"], ["--switch"]):
+    if argv not in (["--preflight"], ["--switch"], ["--preflight-boot"], ["--switch-boot"]):
         raise ValueError("unsupported operation")
     if (os.getuid(), os.geteuid(), os.getgid(), os.getegid()) != (0, 0, 0, 0):
         raise PermissionError("root required")
@@ -625,14 +710,19 @@ def main(argv: list[str]) -> None:
         raise PermissionError("not root-installed reviewed operator")
     if JOURNAL.exists() or JOURNAL.is_symlink():
         raise ValueError("previous transaction exists")
-    originals = verify_source_and_inputs()
+    recovered_boot = argv in (["--preflight-boot"], ["--switch-boot"])
+    originals = verify_source_and_inputs(recovered_boot=recovered_boot)
     verify_service_selection(OLD_ROOT)
-    existing_failed_executor_boundary()
+    if recovered_boot:
+        recovered_boot_executor_boundary()
+    else:
+        existing_failed_executor_boundary()
     stable_legacy_state()
-    if argv == ["--preflight"]:
-        print("M05_CFC_LEGACY_RECOVERY_CUTOVER_PREFLIGHT_PASS", SHA)
+    if argv in (["--preflight"], ["--preflight-boot"]):
+        print("M05_CFC_LEGACY_RECOVERY_CUTOVER_PREFLIGHT_PASS", SHA,
+              'recovered_boot' if recovered_boot else 'historical_failed_incident')
         return
-    cutover(originals)
+    cutover(originals, recovered_boot=recovered_boot)
     print("M05_CFC_LEGACY_RECOVERY_CUTOVER_PASS", SHA, "signed_application_version_unchanged")
 
 

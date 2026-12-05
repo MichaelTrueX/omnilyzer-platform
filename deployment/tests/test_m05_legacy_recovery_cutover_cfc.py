@@ -10,6 +10,8 @@ import importlib.util
 import json
 from pathlib import Path
 import unittest
+import stat
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 REPO_OPERATOR = Path(__file__).resolve().parents[1] / "operators/m05_legacy_recovery_cutover_cfc.py"
@@ -69,7 +71,7 @@ class PinnedSourceConfigTests(unittest.TestCase):
 
     def test_nonroot_must_refuse_both_actions(self):
         with patch.object(m.os,"getuid",return_value=1005):
-            for action in ("--preflight","--switch"):
+            for action in ("--preflight", "--switch", "--preflight-boot", "--switch-boot"):
                 with self.subTest(action=action),self.assertRaises(PermissionError):
                     m.main([action])
 
@@ -227,6 +229,170 @@ class FailClosedServiceTransitionTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 m.main(["--retry"])
             ctl.assert_not_called()
+
+
+class RecoveredBootBoundaryTests(unittest.TestCase):
+    """Boot recovery is a distinct root-receipted mode, not inactive fallback."""
+
+    def states(self):
+        return {unit: dict(zip(('ActiveState', 'SubState', 'Result', 'UnitFileState'), values))
+                for unit, values in (
+                    (m.BROKER, ('inactive', 'dead', 'success', 'static')),
+                    (m.EXECUTOR, ('inactive', 'dead', 'success', 'static')),
+                    (m.SOCKET, ('inactive', 'dead', 'success', 'disabled')),
+                    ('omnilyzer-analytics-loopback.service', ('active', 'running', 'success', 'enabled')))}
+
+    def query(self, states):
+        return lambda args, **kw: Mock(stdout='\n'.join(
+            key + '=' + value for key, value in states[args[2]].items()))
+
+    def root_evidence(self, path, **kw):
+        if path == m.BOOT_CUSTODY / 'BASELINE_RECOVERED.json':
+            return b'receipt'
+        if path == m.BOOT_SUPERVISOR:
+            # The exact reviewed supervisor is 17505 bytes, larger than the
+            # config reader's default. Keep the exception local to code.
+            size = (REPO_OPERATOR.parents[1] / 'analytics_loopback_successor_supervisor.py').stat().st_size
+            if not size <= kw.get('maximum', 16384) <= 32768:
+                raise ValueError('supervisor exceeds configuration-only bound')
+            return b'supervisor'
+        raise AssertionError('unexpected root evidence')
+
+    def sha(self, raw):
+        return m.BOOT_RECEIPT_SHA if raw == b'receipt' else m.BOOT_SUPERVISOR_SHA
+
+    def test_exact_root_receipt_supervisor_and_closed_unit_states_required(self):
+        for changed in (None, *( (u,k) for u in self.states() for k in self.states()[u])):
+            states = self.states()
+            if changed:
+                states[changed[0]][changed[1]] = 'unexpected'
+            with self.subTest(changed=changed), patch.object(m, 'parent_trusted'), \
+                    patch.object(Path, 'lstat', return_value=SimpleNamespace(
+                        st_mode=stat.S_IFDIR|0o700, st_uid=0, st_gid=0)), \
+                    patch.object(m, 'checked_read', side_effect=self.root_evidence), \
+                    patch.object(m, 'sha', side_effect=self.sha), \
+                    patch.object(m.subprocess, 'run', side_effect=self.query(states)):
+                if changed:
+                    with self.assertRaises(ValueError):
+                        m.recovered_boot_executor_boundary()
+                else:
+                    self.assertIsNone(m.recovered_boot_executor_boundary())
+
+    def test_missing_or_changed_receipt_denies_before_service_queries(self):
+        with patch.object(m, 'parent_trusted'), patch.object(Path, 'lstat', return_value=SimpleNamespace(
+                st_mode=stat.S_IFDIR|0o700, st_uid=0, st_gid=0)), \
+                patch.object(m, 'checked_read', return_value=b'changed'), \
+                patch.object(m.subprocess, 'run') as command:
+            with self.assertRaisesRegex(ValueError, 'receipt unavailable'):
+                m.recovered_boot_executor_boundary()
+            command.assert_not_called()
+
+    def test_boot_mode_does_not_reset_failed_state_and_still_requires_attestation(self):
+        events=[]
+        with patch.object(m, 'recovered_boot_executor_boundary'), \
+                patch.object(m, 'existing_failed_executor_boundary', side_effect=AssertionError('old mode')), \
+                patch.object(m, 'stable_legacy_state', side_effect=lambda: events.append(('attested',))), \
+                patch.object(m, 'journal', side_effect=lambda x: events.append(('journal',))), \
+                patch.object(m, 'systemctl', side_effect=lambda *a: events.append(a)), \
+                patch.object(m, 'active', side_effect=lambda u:u!=m.EXECUTOR), \
+                patch.object(m, 'verify_service_selection'), patch.object(m, 'write_exclusive'), \
+                patch.object(m, 'fsync_rollback_custody'):
+            m.cutover((), recovered_boot=True)
+        self.assertLess(events.index(('attested',)),events.index(('journal',)))
+        self.assertNotIn(('reset-failed',m.EXECUTOR),events)
+        self.assertNotIn(('reset-failed',m.SOCKET),events)
+        self.assertIn(('start',m.SOCKET),events)
+        self.assertIn(('start',m.BROKER),events)
+        with patch.object(m,'recovered_boot_executor_boundary'), \
+                patch.object(m,'stable_legacy_state',side_effect=ValueError('no certificate')), \
+                patch.object(m,'journal') as journal,patch.object(m,'systemctl') as ctl:
+            with self.assertRaisesRegex(ValueError,'no certificate'):
+                m.cutover((),recovered_boot=True)
+            journal.assert_not_called();ctl.assert_not_called()
+
+    def test_boot_rollback_preserves_inactive_broker_and_original_socket(self):
+        events=[]
+        def command(*args):
+            events.append(args)
+            if args==('start',m.SOCKET):
+                raise RuntimeError('new socket failed')
+        with patch.object(m,'recovered_boot_executor_boundary') as boundary, \
+                patch.object(m,'stable_legacy_state'),patch.object(m,'journal'), \
+                patch.object(m,'systemctl',side_effect=command), \
+                patch.object(m,'active',side_effect=lambda u:u=='omnilyzer-analytics-loopback.service'), \
+                patch.object(m,'verify_service_selection'),patch.object(m,'write_exclusive') as marker, \
+                patch.object(m,'fsync_rollback_custody'):
+            with self.assertRaisesRegex(RuntimeError,'new socket failed'):
+                m.cutover((),recovered_boot=True)
+            self.assertEqual(boundary.call_count,2)
+            self.assertEqual(marker.call_args.args[0].name,'ROLLBACK_TO_330F_BOOT_BASELINE')
+        self.assertNotIn(('start',m.BROKER),events)
+        self.assertNotIn(('reset-failed',m.EXECUTOR),events)
+
+    def test_boot_rollback_rejects_changed_afterstate_instead_of_claiming_success(self):
+        with patch.object(m,'recovered_boot_executor_boundary',side_effect=[None,ValueError('afterstate')]), \
+                patch.object(m,'stable_legacy_state'),patch.object(m,'journal'), \
+                patch.object(m,'systemctl',side_effect=lambda *a: (_ for _ in ()).throw(RuntimeError('new socket failed'))
+                             if a==('start',m.SOCKET) else None), \
+                patch.object(m,'active',return_value=False),patch.object(m,'verify_service_selection'), \
+                patch.object(m,'write_exclusive') as marker,patch.object(m,'fsync_rollback_custody'):
+            with self.assertRaisesRegex(RuntimeError,'M05_CFC_ROLLBACK_UNVERIFIED_HOLD'):
+                m.cutover((),recovered_boot=True)
+            self.assertEqual(marker.call_args.args[0].name,'ROLLBACK_UNVERIFIED_HOLD')
+
+    def test_historical_mode_never_falls_back_to_boot_or_accepts_truthy_mode_flag(self):
+        with patch.object(m,'existing_failed_executor_boundary',side_effect=ValueError('old denied')), \
+                patch.object(m,'recovered_boot_executor_boundary') as boot, \
+                patch.object(m,'journal') as journal:
+            with self.assertRaisesRegex(ValueError,'old denied'):
+                m.cutover(())
+            with self.assertRaisesRegex(ValueError,'invalid recovery boundary'):
+                m.cutover((),recovered_boot=1)
+            boot.assert_not_called();journal.assert_not_called()
+
+    def test_workflow_rotation_changes_only_exact_preapproved_revision(self):
+        old={'expected_workflow_sha':'630db1ae5a05a691493764637e066e487f52f599',
+             'broker_uid':990,'executor_uid':991,'cosign_version':'v3.1.2',
+             'sigstore_trusted_root_sha256':'a'*64}
+        desired={**old,'expected_workflow_sha':m.BOOT_WORKFLOW}
+        encode=lambda x:json.dumps(x).encode()
+        self.assertIsNone(m.verify_shared_workflow_delta(encode(old),encode(desired)))
+        for changed in ({'broker_uid':0},{'executor_uid':0},{'cosign_version':'other'},
+                        {'sigstore_trusted_root_sha256':'b'*64},
+                        {'expected_workflow_sha':'f'*40},{'extra':True}):
+            with self.subTest(changed=changed),self.assertRaises(ValueError):
+                m.verify_shared_workflow_delta(encode(old),encode({**desired,**changed}))
+        with self.assertRaises(ValueError):
+            m.verify_shared_workflow_delta(encode(desired),encode(desired))
+
+    def test_boot_plan_keeps_historical_inputs_and_three_role_separation(self):
+        self.assertEqual(len(m.PLAN),4)
+        self.assertEqual(len(m.BOOT_PLAN),5)
+        self.assertNotEqual(m.BOOT_REVIEW,m.REVIEW)
+        roles={name:gid for name,_,_,gid in m.BOOT_PLAN}
+        self.assertEqual(roles[m.CORE_BROKER_CONFIG],990)
+        self.assertEqual(roles['/etc/omnilyzer/deployment/broker/analytics.json'],990)
+        self.assertEqual(roles['/etc/omnilyzer/deployment/dev/analytics-executor.json'],991)
+        self.assertEqual(m.BOOT_PLAN[2:4],m.PLAN[2:4])
+
+    def test_prepared_boot_payloads_match_hashes_and_existing_parsers(self):
+        if not m.BOOT_REVIEW.is_dir():
+            self.skipTest('actual DEV review-only payloads unavailable locally')
+        from deployment.analytics_executor_service_config import parse_analytics_executor_service_config
+        from deployment.broker_service_config import parse_canonical_broker_service_configuration
+        for name,sha,mode,gid in m.BOOT_PLAN:
+            path=m.BOOT_REVIEW/name.lstrip('/')
+            raw=path.read_bytes()
+            self.assertEqual(hashlib.sha256(raw).hexdigest(),sha)
+            self.assertEqual(path.stat().st_mode&0o777,0o400)
+            if name==m.CORE_BROKER_CONFIG:
+                cfg=parse_canonical_broker_service_configuration(raw)
+                self.assertEqual(cfg.expected_workflow_sha,m.BOOT_WORKFLOW)
+                self.assertEqual((cfg.broker_uid,cfg.executor_uid),(990,991))
+            elif name.endswith('.json'):
+                cfg=parse_analytics_executor_service_config(raw)
+                self.assertEqual(cfg['expected_workflow_sha'],m.BOOT_WORKFLOW)
+                self.assertEqual(cfg['reviewed_installed_commit'],m.SHA)
 
 
 if __name__=="__main__":
