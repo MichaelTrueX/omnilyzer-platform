@@ -119,9 +119,10 @@ class LegacyRootCertificateTests(unittest.TestCase):
               patch("deployment.analytics_route_journal.os.getgid", return_value=1005),
               patch("deployment.analytics_route_journal.os.getegid", return_value=1005),
               patch.object(AnalyticsRouteJournal, "_open_dir",
-                           side_effect=AssertionError("UID1005 must not access evidence"))):
+                           side_effect=AssertionError("UID1005 must not access evidence")) as opened):
             with self.assertRaises(Legacy0160AuthorityUnavailable):
                 read_root_legacy_certificate(journal,legacy_intent())
+            opened.assert_not_called()
 
 
 class LegacyRestartBindingTests(unittest.TestCase):

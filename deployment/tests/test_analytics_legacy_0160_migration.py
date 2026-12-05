@@ -6,7 +6,7 @@ Related: deployment/analytics_legacy_0160_migration.py,
 from __future__ import annotations
 
 import copy
-from contextlib import closing
+from contextlib import closing, ExitStack, nullcontext
 from io import StringIO
 import os
 import sqlite3
@@ -352,6 +352,88 @@ class RootProtectedCertificatePublicationTests(unittest.TestCase):
             self.run_publish(b"test-only-canonical-bytes")
 
 
+class FullCertificateApplyTests(unittest.TestCase):
+    """Full CLI/apply and actual reader; only root identities/preflight simulated.
+
+    All files, locks, links and fsync run on the test user's disposable tree.
+    Native ownership tests separately cover the protected runtime metadata.
+    """
+
+    def test_apply_success_has_reader_accepted_certificate(self):
+        self.check_apply()
+
+    def test_final_route_fsync_failure_holds_without_accepted_certificate(self):
+        self.check_apply(failure="sync")
+
+    def test_final_executions_identity_failure_holds_without_accepted_certificate(self):
+        self.check_apply(failure="identity")
+
+    def check_apply(self, *, failure=None):
+        from deployment import analytics_legacy_0160_migration as migration
+        from deployment.analytics_route_journal import (
+            AnalyticsRouteJournal, read_root_legacy_certificate,
+            Legacy0160AuthorityUnavailable, CERTIFICATE_NAME,
+        )
+        from deployment.tests.test_analytics_legacy_0160_attestation import certificate
+        uid, gid = os.getuid(), os.getgid()
+        with tempfile.TemporaryDirectory(prefix="m05-full-root-apply-") as temp:
+            route, oat = Path(temp)/"route", Path(temp)/"oat"
+            route.mkdir(mode=0o700); oat.mkdir(mode=0o700)
+            proofs=route/"executions"; proofs.mkdir(mode=0o700)
+            real_stat, real_fstat, real_lstat, real_sync = os.stat, os.fstat, os.lstat, os.fsync
+            ids={real_stat(route).st_ino:(991,991), real_stat(proofs).st_ino:(991,991),
+                 real_stat(oat).st_ino:(0,0)}
+            state={"reader":False,"syncs":0,"identities":0}
+            def metadata(st):
+                owner=ids.get(st.st_ino)
+                if owner is None and state["reader"] and stat.S_ISREG(st.st_mode): owner=(0,991)
+                if owner is None: return st
+                values={name:getattr(st,name) for name in dir(st) if name.startswith('st_')}
+                return SimpleNamespace(**{**values,'st_uid':owner[0],'st_gid':owner[1]})
+            def named(path,*args,**kwargs):
+                st=real_stat(path,*args,**kwargs)
+                if path=="executions" and "dir_fd" in kwargs:
+                    state["identities"]+=1
+                    if failure=="identity" and state["identities"]==2:
+                        return SimpleNamespace(st_dev=st.st_dev,st_ino=st.st_ino+1,st_mode=st.st_mode)
+                return metadata(st)
+            def sync(fd):
+                if real_fstat(fd).st_ino==real_stat(route).st_ino:
+                    state["syncs"]+=1
+                    if failure=="sync" and state["syncs"]==2:
+                        raise OSError("injected final route fsync")
+                return real_sync(fd)
+            def publish(oat_fd,proofs_fd,payload):
+                return _publish_root_protected_certificate(oat_fd,proofs_fd,payload,uid=uid,gid=gid)
+            with ExitStack() as stack:
+                for name,value in (("_ROUTE",route),("_OAT",oat),("_TRANSACTION",route/"transaction.json")):
+                    stack.enter_context(patch.object(migration,name,value))
+                stack.enter_context(patch.object(migration,"_read_file",return_value=b"exact prior intent"))
+                stack.enter_context(patch.object(migration,"_held_replay_evidence",side_effect=lambda:nullcontext("finished")))
+                stack.enter_context(patch.object(migration,"_preflight",return_value=(certificate(),b"exact prior intent")))
+                stack.enter_context(patch.object(migration,"_review_root_installed_operator_path",
+                    return_value=migration._ROOT_INSTALL_BASE/("analytics-app-release-"+"d"*40)))
+                stack.enter_context(patch.object(migration,"_publish_root_protected_certificate",side_effect=publish))
+                stack.enter_context(patch.object(os,"fstat",side_effect=lambda fd:metadata(real_fstat(fd))))
+                stack.enter_context(patch.object(os,"lstat",side_effect=lambda *a,**k:metadata(real_lstat(*a,**k))))
+                stack.enter_context(patch.object(os,"stat",side_effect=named))
+                stack.enter_context(patch.object(os,"fsync",side_effect=sync))
+                stack.enter_context(patch("sys.argv",["operator","--apply","d"*40]))
+                stack.enter_context(patch("sys.stdout",new_callable=StringIO))
+                self.assertEqual(main(),3 if failure else 0)
+                self.assertGreaterEqual(state["syncs"],2)
+                self.assertEqual((proofs/CERTIFICATE_NAME).exists(),failure is None)
+                state["reader"]=True
+                journal=AnalyticsRouteJournal(str(route),expected_uid=991,expected_gid=991)
+                for name in ("getuid","geteuid","getgid","getegid"):
+                    stack.enter_context(patch.object(os,name,return_value=991))
+                if failure:
+                    with self.assertRaises(Legacy0160AuthorityUnavailable):
+                        read_root_legacy_certificate(journal,legacy_intent())
+                else:
+                    self.assertEqual(read_root_legacy_certificate(journal,legacy_intent()),certificate())
+
+
 class RootReplayPublicationLockTests(unittest.TestCase):
     """Disposable real SQLite proves a reader holds the old JTI invariant."""
 
@@ -395,17 +477,17 @@ class RootReplayPublicationLockTests(unittest.TestCase):
             with self.subTest(case=case):
                 if case=="mode": self.path.chmod(0o600)
                 if case=="directory": self.path.parent.chmod(0o770)
-                if case=="hardlink": os.link(self.path,self.path.with_name("other"))
+                other=self.path.parent.with_name(self.path.parent.name+'-other')
+                if case=="hardlink": os.link(self.path,other)
                 if case=="symlink":
-                    self.path.rename(self.path.with_name("other"))
-                    self.path.symlink_to("other")
+                    self.path.rename(other)
+                    self.path.symlink_to(other)
                 if case=="schema":
                     with closing(sqlite3.connect(self.path)) as conn, conn: conn.execute("CREATE TABLE extra(value)")
                 if case=="corruption": self.path.write_bytes(b"not SQLite")
                 with self.bind(), self.assertRaises(ValueError):
                     with _held_replay_evidence(): pass
                 if self.path.is_symlink(): self.path.unlink()
-                other=self.path.with_name("other")
                 if other.exists(): other.unlink()
                 self.path.write_bytes(original)
                 self.path.chmod(0o660)

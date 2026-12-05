@@ -1040,6 +1040,29 @@ class AnalyticsPrivilegedExecutor:
 # Section 7b: exact UID991 owner-approved restart reconciliation.
 # This source-only helper is invoked only by the root-owned generation3
 # service before accepting the inherited broker Unix socket.
+def _recover_analytics_completion_replay(guard: object) -> None:
+    """Recover a crash journal only after signed completion/route review.
+
+    Reuse the unchanged shared guard's bounded journal custody, inode,
+    integrity/schema and SQLite recovery transaction. No row is consumed,
+    pruned, reset or authorized here; only its normal monotonic clock advances.
+    A journal-free restart remains read-only. SQLite alone interprets or
+    removes its journal; never unlink a journal or repair bytes ourselves.
+    """
+    from .replay_sqlite import SQLiteReplayGuard, REPLAY_FILENAME
+    from .identity import ReplayUnavailableError
+    if type(guard) is not SQLiteReplayGuard:
+        raise ReplayUnavailableError('replay storage is unavailable')
+    directory = guard._open_directory()
+    try:
+        guard._validate_filesystem(directory)
+        recover = REPLAY_FILENAME + '-journal' in guard._bounded_entries(directory)
+    finally:
+        os.close(directory)
+    if recover:
+        guard._mutate(lambda connection, effective_time: None)
+
+
 def _read_analytics_execution_status(guard: object, request_hash: str) -> str | None:
     """Read one completion through the unchanged C13 store custody checks.
 
@@ -1256,12 +1279,11 @@ def _review_completed_ordinary_successor_restart(
         expected_executor_uid=identities["expected_executor_uid"],
     )
     request_hash = intent["request_sha256"]
-    status = _read_analytics_execution_status(replay, request_hash)
     completed = journal.read_completed_release(request_hash)
     # A pruned historical FINISHED replay is NOT a live authorization; only
     # a prior immutable completion certificate, with the full original
     # owner/source/live-route review below, can prove this old completion.
-    if status not in (None, "finished", "executing") or type(completed) is not dict:
+    if type(completed) is not dict:
         # Even a still-retained FINISHED row is not sufficient alone for a
         # future ordinary release. A crash between replay.finish and fsynced
         # completion must HOLD now, not work once then fail after TTL pruning.
@@ -1367,7 +1389,10 @@ def _review_completed_ordinary_successor_restart(
     # receipt. Only after ALL signatures/custody/live checks above may startup
     # complete that metadata transaction. It never re-executes an old request,
     # mints credentials, changes a route or accepts an executing row as success.
+    _recover_analytics_completion_replay(replay)
     current_status = _read_analytics_execution_status(replay, request_hash)
+    if current_status not in (None, "finished", "executing"):
+        raise ValueError("ordinary replay has not begun execution")
     if current_status == "executing":
         journal.reconcile_completed_release(
             proof["canonical_request"], proof["container_id"], replay_guard=replay,
@@ -2097,8 +2122,13 @@ def _execute_reviewed_ordinary_successor_transaction(
         return _build_success_response(request_hash)
     except _CONTROL:
         raise
-    except Exception:
+    except Exception as error:
         _emit_uid991_successor_failure_phase(phase)
+        from .analytics_route_journal import AnalyticsCompletionPending
+        if isinstance(error, AnalyticsCompletionPending):
+            # The signed writer and receipt must remain coherent for startup
+            # reconciliation. No rollback, candidate stop or replay retry.
+            raise ExecutorUnavailableError(EXECUTOR_UNAVAILABLE_MESSAGE) from None
         # Recovery is deliberately narrowly attempted only with a verified
         # complete route and still-present signed writer. Earlier partial
         # retirement intent remains durable and blocks further promotions.
