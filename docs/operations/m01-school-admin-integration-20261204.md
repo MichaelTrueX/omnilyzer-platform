@@ -55,6 +55,24 @@ and laboratory evidence. It grants no deployment or realm activation authority.
 
 The December 4 entries below refer to the earlier shared-issuer candidate.
 
+### Local rollback checkpoint for stopped private DEV Keycloak
+
+[The private DEV checkpoint operator](../../services/identity/ops/keycloak_private_dev_checkpoint.py)
+has separate plan, rehearsal and capture commands. The plan binds the local
+host, the existing stopped volume, base Compose bytes, the current pinned
+PostgreSQL image and the exact operator file. The rehearsal creates its own
+synthetic PostgreSQL volume and checks a real networkless recovery.
+
+Persistent capture is a separate local root operation tied to the approved
+plan SHA256 and an installed root-only operator. Require an exclusive
+maintenance interval with the provider stopped and no other volume consumer.
+The operator checks native clean shutdown, reads the existing volume through
+a read-only mount, and stores the archive in root-only local custody. It tests
+recovery in an isolated scratch volume against the original realm name. A
+verified receipt includes the archive SHA256. Review the receipt before any
+private provider import. This checkpoint does not establish TLS, verify live
+signing keys or authorize Keycloak activation.
+
 ## Current result, 4 December 2026
 
 **Joined BFF source and synthetic PostgreSQL/Django validation complete.
