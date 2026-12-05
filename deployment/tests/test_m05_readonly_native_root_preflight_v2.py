@@ -19,8 +19,7 @@ from unittest.mock import patch
 
 REPO = Path(__file__).resolve().parents[2]
 REVIEW=Path("/home/omnigpt/repos/omnilyzer-platform/.delivery/m05-pr316-source-stage-d436-20261205")
-REVIEW_SOURCE=Path("/tmp/m05-pr316-rootcommit-fix-20261124")
-SOURCE=REVIEW_SOURCE if REVIEW_SOURCE.is_dir() else REPO
+SOURCE=REPO
 REPO_OPERATOR=REPO/"deployment/operators/m05_readonly_native_root_preflight_v2.py"
 PATH=REPO_OPERATOR if REPO_OPERATOR.is_file() else REVIEW/"m05_readonly_native_root_preflight_v2.py"
 HAS_ROOT_FIXTURE=(
