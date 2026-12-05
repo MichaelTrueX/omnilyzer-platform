@@ -1,5 +1,15 @@
 ## Completion reconciliation and retained Docker29 correction — 5 December 2026
 
+Current correction: target `270eddbdf09309d7c62d903fc054c75e7be75a67`, manifest SHA256 `92026eaeb1b179645068bb4b52ce57f0a4849353672894529073c7d812b852ab`,
+operator SHA256 `737cf22fff9d895f5474b0b87f051124dfdcd5ab33ccf4184def6588ab05e256`.
+Three runtime replacements remain the same fixed paths; executor/journal bytes
+include the 09:36 UTC exact-cd3f review fixes. First-install and all 73 other
+runtime bytes are unchanged. New handoff `.delivery/m05-pr316-source-stage-270e-20261205`.
+This is source-only, not permission to replace an installed operator or stage.
+The already recovered cd3f runtime and original operators/custodies remain intact.
+Below is the superseded cd3f installation record.
+
+
 Current target runtime is `cd3f1904baac54ba7d58fdb06223ce5fd4465ad2`.
 The existing76-file330f inventory is preserved with exactly THREE replacements:
 executor, route journal and now analytics_first_install.py. The third change
