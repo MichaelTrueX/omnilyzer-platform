@@ -47,9 +47,18 @@ class SplitNativeRootReadOnlyReviewTests(unittest.TestCase):
         self.assertEqual((len(self.graph),len(self.graph&set(self.baseline)),len(self.extra)),(61,45,16))
         self.original=self.m.read_regular
 
-    def run_review(self, bad_source: str | None=None):
+    def run_review(self, bad_source: str | None=None, *, preexisting: Path | None=None):
         """Simulate root identity and protected SCRATCH bytes without writes."""
         attempted=[]
+        real_lexists = self.m.os.path.lexists
+
+        def lexists(path):
+            # This historical PRE-install fixture predates the now completed
+            # stage. Simulate only its two absence prerequisites, preserving
+            # all real source reads and the production check unchanged.
+            if path in (self.m.TARGET, self.m.OPERATOR):
+                return path == preexisting
+            return real_lexists(path)
 
         def fixture(path, *,uid, gid, mode, max_bytes):
             path=Path(path)
@@ -79,6 +88,7 @@ class SplitNativeRootReadOnlyReviewTests(unittest.TestCase):
             patch.object(self.m.socket,"gethostname",return_value="omnilyzerdev"),
             patch.object(self.m,"read_regular",side_effect=fixture),
             patch.object(self.m,"check_ancestors",return_value=None),
+            patch.object(self.m.os.path,"lexists",side_effect=lexists),
             contextlib.redirect_stdout(output)
         ):
             result=self.m.main()
@@ -96,6 +106,13 @@ class SplitNativeRootReadOnlyReviewTests(unittest.TestCase):
         result,output,_=self.run_review("deployment/analytics_first_install.py")
         self.assertNotEqual(result,0)
         self.assertIn("M05_NATIVE_ROOT_PREFLIGHT_HOLD",output)
+
+    def test_existing_target_or_operator_still_denies_historical_preinstall_gate(self):
+        for path in (self.m.TARGET, self.m.OPERATOR):
+            with self.subTest(path=path):
+                result, output, _ = self.run_review(preexisting=path)
+                self.assertNotEqual(result, 0)
+                self.assertIn("unexpected preexisting path", output)
 
     def test_tampered_pinned_installer_extra_rejected(self):
         result,output,_=self.run_review("deployment/analytics_source_archive.py")
