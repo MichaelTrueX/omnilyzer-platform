@@ -1,11 +1,66 @@
 # M05 Task14B P0: DEV-only recovery-aware immutable source cutover
 
-Status: signed0.16.0 boot baseline recovered; baa5 runtime source staged and
-legacy certificate created. The new five-file boot cutover remains SOURCE ONLY
-and requires its exact-source policy decision and workflow-rotation authority.
-This document grants no root operation, Task014 dispatch or PROD change.
+Status: five-file boot cutover completed under explicit owner authority;
+broker and Analytics socket active on baa5/workflow0a11. The separately
+approved fresh Task01447495497410 failed HTTP502 at the stopped private
+Nginx origin before broker/replay. No0.16.1 deployment or live acceptance.
+This document itself grants no root operation, workflow dispatch or PROD change.
 
-## Actual recovery and next exact cutover — 5 December 2026
+## Actual cutover and first fresh dispatch outcome — 5 December 2026
+
+Michael explicitly approved the exact075f157 five-file plan, workflow630db1
+->0a11 and the same bounded policy-level alternative for author review.
+Operator SHA256
+`3f28c9afbe300dd2a37dc8a312e25cbd1ddd65bde563f2a4aa7e249f2c66edae`
+was fetched from GitHub075f157, installed root:root0500, and passed a fresh
+four-component read-only matrix and native `--preflight-boot`. One
+`--switch-boot` returned `M05_CFC_LEGACY_RECOVERY_CUTOVER_PASS`.
+
+Independent postchecks: broker active/running UID990, Analytics socket
+active/listening, executor inactive/success between requests, both units
+select immutablebaa5, and the three configs exactly select0a11. Original
+Canary socket and loopback remain active; private3141 readyz/livez/root200.
+Root0700 `.m05-ordinary-cutover-baa5...` custody has five root0600 preimages,
+manifest SHA256 `a197eaa87847abe50e169848be84889932379df03a732869442f957491bf15a5`
+and SOURCE_SWITCH_COMPLETE
+`1e00e05b243ee0bbf4d27b13317a2528cd480019c43d854b7648042968fc6399`.
+Journal and replay retain their original hashes. No rollback was needed;
+these receipts do not claim a live five-file rollback drill.
+
+The real0.16.1 public owner proof was recovered from original consumed-run
+logs, not re-signed. Its SHA-bound approval `a670caea9f6c4383301ab2eeada1c14405723f82de3354d7824f466d50676580`
+verifies against the installed root anchor as UID991 and UID990 **inside the
+actual broker mount namespace**. Host UID990 correctly cannot read the private
+DEV trust path; do not change permissions to make that host-only probe pass.
+The actual source/config loaders pass for both principals. UID991's read-only
+root-attested legacy restart admission passes without journal/replay mutation.
+These are host/namespace component proofs, not a successful sealed-FD request.
+
+DEV at exact075f157:60/60 focused tests PASS; local Python3.14:53PASS/7
+DEV-only fixture skips. Root metadata preflight is complete with no
+missing/inaccessible/invalid required file; successor_runtime_observed=true.
+Unauthenticated broker GET returns403 without executor start.
+
+Michael separately approved one fresh Task014 using inputs SHA256
+`226b2c2b8d72cc102bf187fcf48167dfed7946c4c977accfd429500b1afe8cd1`.
+Only new run47495497410/attempt1 was submitted, on main0a11. Its gate and
+OIDC acquisition passed; submission returned HTTP502 before reaching broker.
+There is no replay row for this run and no executor invocation; historical
+44890393889 stays consumed. The submission marker prevents automatic retry.
+
+Full read-only ingress diagnosis: Tailscale443 still targets existing
+127.0.0.1:3032, but nginx.service is inactive/dead/success and disabled, with
+no start since boot. Only approved3032 loopback is in the loaded Nginx
+configuration. `nginx -T` passes; its sole origin config SHA256
+`3508d56ac408c966df0cea24ec8f33e85524af429c7f7009efa5d0246dc26518`
+matches the unchanged GitHub source. Direct broker3031 GET403, private
+HTTPS502 and no3032 listener independently establish this origin outage.
+Starting that service and any subsequent distinct dispatch require their
+precise owner authority; no enable, config, public route or PROD change is
+implied. Rollback for the proposed unchanged-config start is stopping that
+same service. Never retry47495497410 or reset replay.
+
+## Earlier baseline recovery, staging and exact cutover plan — 5 December 2026
 
 The Product Owner accepted a bounded policy-level alternative for the exact
 c401 baseline sources and previously approved maintenance scope. The technical
@@ -32,8 +87,8 @@ Only the executor and route-journal runtime modules differ from baseline330f.
 The exact baa5 legacy migration `df880822…` passed real root preflight and ran
 once. Its new root:9910440 completion certificate has SHA256
 `32f36a688022d1ceafb2a101682c73c28bcc1470e9c087c92b18336079a1def6`.
-Original final/OAT receipts, journal and replay remain unchanged. Services
-still select330f: broker/executor inactive/success; socket inactive/disabled.
+Original final/OAT receipts, journal and replay remain unchanged. At staging, services
+still selected330f: broker/executor inactive/success; socket inactive/disabled.
 Staged source and certificate do not establish actual Task014 acceptance.
 
 The historical four-file cutover below requires a failed executor/socket and
@@ -74,10 +129,10 @@ The five exact destinations and target SHA256s are:
 | executor `analytics-v2-source.conf` | `b41e7816b650e55c9193404760216e94810882c080cb1b29f72d0759b5750fac` |
 | `/etc/omnilyzer/deployment/broker/dev.json` | `6c690182f845edb7372ca555530dd5e49c27e13a8b338907740ea68ad5eb08a6` |
 
-This new workflow authority rotation and exact boot cutover are **not yet
-approved or performed**. The existing c401 baseline decision does not silently
-approve new trust-anchor bytes. The Product Owner owns that precise decision
-and exact-source policy alternative; compensating controls are pinned
+The new workflow authority rotation and exact boot cutover were subsequently
+**explicitly approved and performed**, as recorded above. The c401 baseline
+decision was not silently extended to new trust-anchor bytes. The Product
+Owner supplied that precise decision and exact-source policy alternative; compensating controls are pinned
 preimages/payloads, negative boundary tests, complete native read-only
 component admission, durable rollback custody and actual post-switch source,
 private health and socket checks. A separately approved fresh Task014 run
