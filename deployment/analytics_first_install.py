@@ -684,11 +684,13 @@ class AnalyticsSuccessorCandidateOperation:
             if actual != image:
                 return False
             if expected_id is not None:
+                # Docker29 prints deprecated --time warnings on stdout; --timeout
+                # preserves the exact-ID acknowledgement without filtering.
                 # Compose resolves the service name AGAIN during stop, which
                 # could target a replacement created after the ID check.
                 # The completed rollout instead stops only its exact ID.
                 stopped = self._docker(
-                    image, "container", "stop", "--time", "15", expected_id,
+                    image, "container", "stop", "--timeout", "15", expected_id,
                     previous_image=previous_image, candidate_slot=candidate_slot,
                 ).stdout.strip()
                 if stopped != expected_id:
@@ -802,7 +804,7 @@ class AnalyticsSuccessorCandidateOperation:
             if running:
                 stopped = self._docker(
                     request.exact_image_reference,
-                    "container", "stop", "--time", "15",
+                    "container", "stop", "--timeout", "15",
                     pending["dormant_container_id"],
                     previous_image=pending["active_image"],
                     candidate_slot=pending["dormant_slot"],

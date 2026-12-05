@@ -1,3 +1,15 @@
+## Docker29 stop acknowledgement correction — 5 December 2026
+
+Current target runtime is `68b8d2aff9010b6d1a956ec2527cd5c15cd45eb3`.
+The existing76-file330f inventory is preserved with exactly THREE replacements:
+executor, route journal and now analytics_first_install.py. The third change
+uses supported Docker --timeout instead of deprecated --time in both exact-ID
+stops; ID acknowledgement remains strict. Manifest SHA256 `c4db26f55b65d30c6d27e73065105c91affbbdcf6c0abac890a1370d20be66cc`.
+New user-owned handoff: `.delivery/m05-pr316-source-stage-68b8-20261205`.
+This stages a new immutable root only after exact-source authority. It grants
+no live install/cutover, pending-retirement recovery or Task014 retry. Installed
+baa5 source and previous stage/operator/evidence remain historical and intact.
+
 # M05 Task14B P0 - PR316 exact immutable source-stage handover
 
 Status: DRAFT REVIEW ONLY / ROOT NOT EXECUTED / NO LIVE DEV CHANGE / NO PROD.

@@ -3,7 +3,7 @@
 
 Purpose: Stage precisely one new immutable 76-file Task014 Analytics DEV source
          generation from an independently reviewed installed root baseline.
-Related: PR316 HEAD baa5e1ded66343fd1c2a257771e1e76bd5a86897,
+Related: PR316 HEAD 68b8d2aff9010b6d1a956ec2527cd5c15cd45eb3,
          existing analytics_isolated_source_install.py root importer,
          .m05-ordinary-dev-review-handoff-330f-20261121/manifest.json,
          .m05-ordinary-dev-cutover-330f-20261121.py.
@@ -21,20 +21,22 @@ import sys
 
 # Section 1: exact audited source targets and pinned user-owned review bytes.
 BASE = "330f3255f0067b9ddbe30d50466830bd71a55a11"
-COMMIT = "baa5e1ded66343fd1c2a257771e1e76bd5a86897"
+COMMIT = "68b8d2aff9010b6d1a956ec2527cd5c15cd45eb3"
 PARENT = Path("/opt/omnilyzer/deployment")
 ROOT = PARENT / ("analytics-app-release-" + BASE)
 DEST = PARENT / ("analytics-app-release-" + COMMIT)
 OPERATOR = Path("/usr/local/libexec/omnilyzer-m05-ordinary-source-stage-cfc.py")
 SCRATCH = PARENT / ".m05-ordinary-reviewed-source-f4a69fc9a3afa361255365ed6d19419bcb58c1c8"
-HANDOFF = Path("/home/omnigpt/repos/omnilyzer-platform/.delivery/m05-pr316-source-stage-baa5-20261205")
+HANDOFF = Path("/home/omnigpt/repos/omnilyzer-platform/.delivery/m05-pr316-source-stage-68b8-20261205")
 MANIFEST = HANDOFF / "manifest.json"
-MANIFEST_SHA = "5d26b33b72858c05a184f71bc6af0a1c37a77fbf09b41453866ea5af20c6904a"
+MANIFEST_SHA = "c4db26f55b65d30c6d27e73065105c91affbbdcf6c0abac890a1370d20be66cc"
 # Owner-root verified after the broker SHA rebinding; this root-installed
 # importer must remain bit-for-bit identical, not merely root-owned.
 INSTALLER_SHA = "cc7dfd7fb022a01772bb2f18fd1705f6e4f15e706903e4b47c8833b7d7f9ac5b"
 INSTALLER = SCRATCH / "deployment/analytics_isolated_source_install.py"
 REPLACEMENTS_SHA = {
+    "deployment/analytics_first_install.py":
+        "94e5f09937c68a5d63ea694cba2c235288dd14911649526af887216409279825",
     "deployment/analytics_executor.py":
         "ebcd5c91e52e8c5f0817484e93c9f9a3d4501f1c225bf73a59ab38133f79a1b4",
     "deployment/analytics_route_journal.py":
@@ -198,7 +200,7 @@ def user_handoff_file(path: Path, expected_sha: str, limit: int) -> bytes:
         os.close(fd)
 
 
-# Section 4: exact 76-file audited root baseline; TWO reviewed replacements.
+# Section 4: exact 76-file audited root baseline; THREE reviewed replacements.
 def reviewed_source() -> tuple[object, tuple[tuple[str, bytes], ...]]:
     """Check every old root-owned file and new source hash without executing it."""
     from collections import Counter
@@ -217,7 +219,7 @@ def reviewed_source() -> tuple[object, tuple[tuple[str, bytes], ...]]:
             or type(manifest["root_directories"]) is not list
             or len(manifest["root_directories"]) != 9):
         raise ValueError("unreviewed source inventory")
-    # Exactly TWO reviewed previous-commit module replacements, no arbitrary paths.
+    # Exactly THREE reviewed previous-commit module replacements, no arbitrary paths.
     replacements = {
         path: user_handoff_file(
             HANDOFF / "payload" / path, digest, 1048576,
