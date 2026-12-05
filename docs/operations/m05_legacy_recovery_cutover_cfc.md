@@ -107,3 +107,7 @@ Prior root target 17972bff312a3df7c6e5e4f3d83b239b9b11aba1 is superseded by fcd5
 
 The cutover permits only the exact historical signed Analytics0.16.0 generation2 green route, verified by stable_legacy_state() before changes. Older ordinary generation2 routes without a durable completion receipt remain outside this source-specific recovery path and HOLD. No old FINISHED replay row alone becomes a release approval.
 Current target de66cb459eaeb801e52e8346643dacb98b9d61dc, manifest SHA256 b08bfb4d8d2c4217e4c5be252ee0a4b9ea14aade8a4ede01999171637341955c, source-stage operator SHA256 0b847d9162ba6d24a72199940c172550d14ea6306bea1f104d8565f9f62c6ee7. Four new cutover payloads at .delivery/m05-pr316-recovery-cutover-de66-20261204/payload; their signed source_sha256 values are now checked against the manifest replacement SHA256 by source-only regression tests. No root mutation or Task014 dispatch is implied.
+
+## Current corrected source (5 December 2026)
+
+Earlier target and availability statements are historical. The source candidate is `d4366d8f4352690173d9452223e84827b102be70`; manifest SHA256 is `c634ca71eac56e76560e53d30fac3148c41158bd283677c626254f0e78d98a9c`. The new source-only review files live under `.delivery/m05-pr316-recovery-cutover-d436-20261205`; see Issue #281 for actual DEV status. No root operation is authorized by these files.

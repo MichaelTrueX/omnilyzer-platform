@@ -25,7 +25,7 @@ REVIEW_SOURCE = Path("/tmp/m05-pr316-fcd-reviewfix-20261204")
 SOURCE = REVIEW_SOURCE if REVIEW_SOURCE.is_dir() else REPO
 ORIGINAL = (SOURCE / "deployment/analytics_isolated_source_install.py").read_bytes()
 ROOT = Path("/opt/omnilyzer/deployment/analytics-app-release-330f3255f0067b9ddbe30d50466830bd71a55a11")
-MANIFEST = Path("/home/omnigpt/repos/omnilyzer-platform/.delivery/m05-pr316-source-stage-de66-20261204/manifest.json")
+MANIFEST = Path("/home/omnigpt/repos/omnilyzer-platform/.delivery/m05-pr316-source-stage-d436-20261205/manifest.json")
 HAS_ROOT_FIXTURE = ROOT.is_dir() and MANIFEST.is_file()
 
 

@@ -24,16 +24,16 @@ import sys
 
 # Section 1: exact original authority values from current approved Git source.
 WORK = Path('/home/omnigpt/repos/omnilyzer-platform/.delivery')
-STAGE = WORK / 'm05-pr316-source-stage-de66-20261204/root-source-stage-reviewed.py'
-MANIFEST = WORK / 'm05-pr316-source-stage-de66-20261204/manifest.json'
+STAGE = WORK / 'm05-pr316-source-stage-d436-20261205/root-source-stage-reviewed.py'
+MANIFEST = WORK / 'm05-pr316-source-stage-d436-20261205/manifest.json'
 SCRATCH = Path('/opt/omnilyzer/deployment/.m05-ordinary-reviewed-source-f4a69fc9a3afa361255365ed6d19419bcb58c1c8')
 ROOT = Path('/opt/omnilyzer/deployment/analytics-app-release-330f3255f0067b9ddbe30d50466830bd71a55a11')
-TARGET = Path('/opt/omnilyzer/deployment/analytics-app-release-de66cb459eaeb801e52e8346643dacb98b9d61dc')
+TARGET = Path('/opt/omnilyzer/deployment/analytics-app-release-d4366d8f4352690173d9452223e84827b102be70')
 OPERATOR = Path('/usr/local/libexec/omnilyzer-m05-ordinary-source-stage-cfc.py')
-OP_SHA = '0b847d9162ba6d24a72199940c172550d14ea6306bea1f104d8565f9f62c6ee7'
-MANIFEST_SHA = 'b08bfb4d8d2c4217e4c5be252ee0a4b9ea14aade8a4ede01999171637341955c'
+OP_SHA = '2b98d37ea8c068502f0e864e30c107a5b869e45b9d7933bfd802de52bd9e1e8e'
+MANIFEST_SHA = 'c634ca71eac56e76560e53d30fac3148c41158bd283677c626254f0e78d98a9c'
 OLD = '330f3255f0067b9ddbe30d50466830bd71a55a11'
-NEW = 'de66cb459eaeb801e52e8346643dacb98b9d61dc'
+NEW = 'd4366d8f4352690173d9452223e84827b102be70'
 problems: list[str] = []
 
 
