@@ -83,7 +83,79 @@ and failed discovery after its other 82 tests passed; the corrected command
 above includes the actual config/loader tests in the bootstrap test module.
 Native tests and source review are developer evidence, not independent QA.
 
-### Bounded maintenance proposal; no execution authorization
+### Owner-approved scope and exact boot recovery operator
+
+Michael explicitly approved the database-affecting maintenance scope after the
+proposal above. The scope decision is satisfied and must not be requested
+again. This approval preserves the existing independent-review and recovery
+requirements; it does not authorize self-approval, Task014 or PROD.
+
+The implementation is now
+`deployment/operators/m05_dev_boot_baseline_recovery.py`, intended fixed root
+location `/usr/local/libexec/omnilyzer-m05-dev-boot-baseline-recovery.py`
+(root:root 0500, single-link). SHA256:
+`d2564cedd11755581984f553e25b1975fe2672fbf438dd3e296a141d56ebbddc`.
+It remains uninstalled. The source-only copy is in the existing user-owned
+`.delivery/m05-pr316-recovery-cutover-baa5-20261205` handoff.
+
+Its read-only matrix passed all **11/11** checks on actual DEV as root with
+Python3.12.3: host, unused transaction, qualified Docker29.8.1/API1.56,
+protected source/config/journal/replay/OAT preimages, the original 76-file
+source closure, both supervisor payloads, exact three-container inventory,
+database TCP readiness, exact boot service state, and UID991 image/routing.
+This is preflight evidence, not deployment authorization or service recovery.
+
+The operator's only proposed mutations are a one-use root0700 rollback
+custody directory, stopping/starting the existing loopback and three exact
+containers, their endpoint configurations, the exact reviewed supervisor
+replacement and one private green3141 rule. Broker/executor/socket stay in
+the recorded inactive/disabled state. All before-images and directory entries
+must be durable before the first stop. The payload is rehashed at custody
+creation to deny a swap after preflight. Stops must confirm non-running
+containers and a clean PostgreSQL exit. Dynamic rollback restores the exact
+original address, aliases and null IPAM configuration. A foreign route or
+Canary ID, uncertain command or incomplete rollback is retained as HOLD;
+only the confirmed route created by this attempt may be removed.
+
+`python3 -m unittest deployment.tests.test_m05_dev_boot_baseline_recovery`
+passed **21/21** on michael-laptop. These are simulated privileged boundary
+checks, including complete success, partial failure, directory fsync ordering,
+payload swap, unknown route, changed Canary, unclean database stop, command
+ambiguity and failed rollback. They are author evidence, not independent QA.
+
+The separate native qualification
+`deployment/tests/accept_m05_boot_network_rollback.py`, SHA256
+`37193d00d182c12b2ef5da62b231c26e0ef3e4a5674e058bc5ca39320c6cb5e8`,
+ran as UID991 against the existing rootless Docker. It used three constrained
+empty fixtures and a disposable internal network, no real volume/secret,
+registry pull or host port. Both complete static readdress plus dynamic
+rollback, and interruption after one endpoint change, passed; all fixtures
+were removed. This proves that Docker boundary, not live PostgreSQL data
+restore or the complete privileged service transaction.
+
+The initial fixture incorrectly inherited the PostgreSQL image's implicit
+anonymous VOLUME. Its three empty anonymous volumes were identified by
+fixture-labelled container events and removed after confirming no container
+used them; the corrected fixture overrides the VOLUME with empty tmpfs and
+removes fixture-owned anonymous volumes during cleanup. A subsequent native
+rollback exposed CLI `network connect` producing `IPAMConfig={}` rather than
+the original null. Both operator and fixture now use the existing local
+Engine API with explicit JSON null for dynamic rollback; the original null
+assertion was retained. See [Docker connect semantics](https://docs.docker.com/reference/cli/docker/network/connect/)
+and [Moby's stopped-container endpoint implementation](https://github.com/moby/moby/blob/master/daemon/container_operations.go).
+The installed-engine native test, rather than current master, is the evidence
+for Docker29.8.1 behavior.
+
+No real Analytics/PostgreSQL container, protected source, service, route,
+replay or journal was changed by this qualification. The original accepted
+OAT is retained for unchanged database/schema boundaries; a new database
+restore has not been performed or claimed. The existing independent exact
+source/operator review is still unassigned. After that gate is satisfied,
+re-run the same read-only matrix immediately before the already scope-approved
+transaction; verify actual private health and rollback outcome before the
+separate legacy-certificate/source-cutover/Task014 path.
+
+### Bounded maintenance proposal — scope approved; live execution gates remain
 
 The existing four-file cutover cannot recover this boot state and must not
 be run unchanged: broker/socket are inactive and loopback auto-restarts;
