@@ -1,11 +1,26 @@
 # Task14B DEV: durable completion and legacy 0.16.0 recovery
 
-Status (5 December): signed 0.16.0 DEV baseline and controllers recovered by
-the separately approved be6a0d8 operator, selecting immutable cd3f190. The
-additional fixes below are SOURCE ONLY until separately installed and accepted.
-Task014 0.16.1 has not run with this correction; PROD is untouched. Issue #281
-records current exact heads, owner decisions and native evidence. Older
-installation statements below describe historical review stages.
+Status (5 December): approved runtime270e was actually installed and selected.
+One separately approved fresh Task01447508092399 reached authenticated
+candidate_stage, removed the exact stopped old blue, then failed before pull.
+Signed0.16.0 green/3141 remains healthy; generation2 route is unchanged,
+slot-retirement is slot_empty, the new JTI is spent. Do not retry/reset it.
+
+The native read-only component matrix verified the owning defect:
+stage_first_successor_green still required the generation2/3 fixed candidate
+Compose root while the protected generation4 loader correctly verified its
+SHA-named immutable root. Compose SHA, UID-mapped secret custody, exact private
+network and empty Compose blue independently passed. This correction uses
+ordinary_analytics_source_root with the SAME loader's protected installed SHA
+and explicit ordinary-generation flag. Original generation2/3 root stays
+unchanged. No path is derived from a request and no installed source is patched.
+
+The ordinary fixture now has real copied Compose files in a SHA-named temporary
+tree and a DISTINCT old candidate root, so this bug cannot be masked by equating
+the old constant with a test checkout. Missing/conflicting generation authority,
+legacy/foreign path and changed module bytes still fail before Docker/pull.
+Issue281 is canonical for the exact next source/one-use recovery and approvals.
+PROD is untouched. Older installation statements below are historical.
 
 ## Proven incident
 

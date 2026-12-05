@@ -24,6 +24,7 @@ from __future__ import annotations
 from contextlib import ExitStack
 from dataclasses import replace
 import json
+from io import StringIO
 import os
 from pathlib import Path
 import tempfile
@@ -283,7 +284,7 @@ class AnalyticsSuccessorCandidateStageTests(unittest.TestCase):
                 Path(__file__).resolve().parents[2],
             ),
         )
-        self.scope.enter_context(
+        self.loader = self.scope.enter_context(
             patch("deployment.analytics_executor_service_config.load_analytics_executor_service_config",
                   return_value=(EXPECTED, {
                       "expected_executor_uid": 991,
@@ -747,6 +748,25 @@ class OrdinaryBlueCandidateStageTests(unittest.TestCase):
         from dataclasses import replace
         from deployment.analytics_route_journal import AnalyticsRouteJournal
         AnalyticsSuccessorCandidateStageTests.setUp(self)
+        # Model the REAL generation4 layout, preserving a DISTINCT legacy
+        # candidate path. The previous fixture patched that old constant to
+        # the source tree and masked the native SHA-root mismatch.
+        self.ordinary_root = Path(self.temp.name) / (
+            "analytics-app-release-" + EXPECTED["reviewed_installed_commit"]
+        )
+        runtime = self.ordinary_root / "deployment/runtime/dev"
+        runtime.mkdir(parents=True)
+        for name in ("analytics.compose.review.yaml", "analytics.compose.successor-ports.yaml"):
+            (runtime / name).write_bytes((_SUCCESSOR_COMPOSE_OVERLAY.parent / name).read_bytes())
+        overlay = runtime / "analytics.compose.successor-ports.yaml"
+        self.scope.enter_context(patch(
+            "deployment.analytics_executor_service_config._SUCCESSOR_INSTALLED_ROOT",
+            Path(self.temp.name) / "analytics-app-candidate"))
+        self.scope.enter_context(patch("deployment.analytics_first_install.COMPOSE_FILE",
+                                      runtime / "analytics.compose.review.yaml"))
+        self.scope.enter_context(patch("deployment.analytics_first_install._SUCCESSOR_COMPOSE_OVERLAY", overlay))
+        self.scope.enter_context(patch(__name__ + "._SUCCESSOR_COMPOSE_OVERLAY", overlay))
+        self.loader.return_value[1]["owner_authorized_ordinary_successor"] = True
         data, context = AnalyticsSuccessorRequestTests().candidate()
         prior_digest = "sha256:" + "a" * 64
         prior_image = "oci-dev.omnilyzer.ai/omnilyzer/analytics@" + prior_digest
@@ -837,6 +857,36 @@ class OrdinaryBlueCandidateStageTests(unittest.TestCase):
             "--volumes" in call or "down" in call or "prune" in call
             for call in self.runner.calls
         ))
+
+    def test_ordinary_uses_sha_named_root_with_distinct_legacy_candidate(self):
+        from deployment.analytics_executor_service_config import (
+            _SUCCESSOR_INSTALLED_ROOT, ordinary_analytics_source_root,
+        )
+        self.assertNotEqual(self.ordinary_root, _SUCCESSOR_INSTALLED_ROOT)
+        self.assertEqual(Path(ordinary_analytics_source_root(EXPECTED['reviewed_installed_commit'])),
+                         self.ordinary_root)
+        self.assertEqual(self.stage(), CID)
+        self.assertTrue(any(str(self.ordinary_root) in ' '.join(call) for call in self.runner.calls))
+
+    def test_ordinary_rejects_missing_or_conflicting_generation_authority_before_docker(self):
+        identity=self.loader.return_value[1]
+        for change in ({'owner_authorized_ordinary_successor':False},
+                       {'owner_authorized_first_successor':True}):
+            with self.subTest(change=change),patch.dict(identity,change),self.assertRaises(AnalyticsFirstInstallError):
+                self.stage()
+            self.assertEqual(self.runner.calls,[])
+
+    def test_ordinary_rejects_legacy_or_foreign_compose_path_before_docker(self):
+        from deployment import analytics_executor_service_config as config
+        for root in (config._SUCCESSOR_INSTALLED_ROOT,
+                     self.ordinary_root.with_name('analytics-app-release-'+'e'*40)):
+            diagnostic=StringIO()
+            with self.subTest(root=root),patch('sys.stderr',diagnostic),patch(
+                'deployment.analytics_first_install.COMPOSE_FILE',
+                root/'deployment/runtime/dev/analytics.compose.review.yaml'
+            ),self.assertRaises(AnalyticsFirstInstallError):self.stage()
+            self.assertEqual(self.runner.calls,[])
+            self.assertEqual(diagnostic.getvalue(),'TASK014_ANALYTICS_SUCCESSOR_CANDIDATE_HOLD phase=source_paths\n')
 
     def test_registry_refuses_occupied_blue_before_pull(self):
         """An existing stopped or rerouted blue cannot be overwritten."""

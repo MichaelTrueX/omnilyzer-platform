@@ -866,6 +866,7 @@ class AnalyticsSuccessorCandidateOperation:
         A result is a container ID, NOT a deployment receipt or 3141 switch.
         """
         candidate_may_exist = False
+        phase = "retirement_authority"
         object.__setattr__(
             self, "_deadline",
             _Deadline(
@@ -878,6 +879,7 @@ class AnalyticsSuccessorCandidateOperation:
             from .analytics_executor_service_config import (
                 load_analytics_executor_service_config,
                 _SUCCESSOR_INSTALLED_ROOT,
+                ordinary_analytics_source_root,
             )
             from .analytics_active_state_review import (
                 AnalyticsActiveState, inspect_analytics_active_state,
@@ -964,10 +966,25 @@ class AnalyticsSuccessorCandidateOperation:
                 or retired["next_image"] != image
             ):
                 raise ValueError("retired slot bound to different signed request")
+            phase = "owner_source"
             _verify_executor_owner_source(request.to_dict())
+            phase = "installed_source"
             source, identity = load_analytics_executor_service_config(
                 require_successor=True,
             )
+            # Generation4's loader verifies a SHA-named immutable tree, not
+            # the historical generation2/3 candidate directory. Bind Compose
+            # to that SAME protected selection; never select from a request.
+            compose_root = _SUCCESSOR_INSTALLED_ROOT
+            if _ordinary:
+                if (type(identity) is not dict
+                        or identity.get("owner_authorized_ordinary_successor") is not True
+                        or identity.get("owner_authorized_first_successor") is True):
+                    raise ValueError("ordinary source generation not authorized")
+                compose_root = Path(ordinary_analytics_source_root(
+                    source["reviewed_installed_commit"],
+                ))
+            phase = "source_paths"
             if (
                 type(source) is not dict
                 or source != dict(object.__getattribute__(self, "_source"))
@@ -979,11 +996,11 @@ class AnalyticsSuccessorCandidateOperation:
                 # Otherwise a test/dev worktree YAML could be substituted
                 # while the protected installed hashes remained correct.
                 or COMPOSE_FILE != (
-                    _SUCCESSOR_INSTALLED_ROOT
+                    compose_root
                     / "deployment/runtime/dev/analytics.compose.review.yaml"
                 )
                 or _SUCCESSOR_COMPOSE_OVERLAY != (
-                    _SUCCESSOR_INSTALLED_ROOT
+                    compose_root
                     / "deployment/runtime/dev/analytics.compose.successor-ports.yaml"
                 )
                 or COMPOSE_FILE.is_symlink()
@@ -994,6 +1011,7 @@ class AnalyticsSuccessorCandidateOperation:
                     != source["reviewed_compose_sha256"]
             ):
                 raise ValueError("unreviewed source generation")
+            phase = "mapped_secrets"
             authority = RootlessDockerAuthority()
             mapped_uid = authority.subuid_start + _CONTAINER_UID - 1
             mapped_gid = authority.subgid_start + _CONTAINER_UID - 1
@@ -1011,6 +1029,7 @@ class AnalyticsSuccessorCandidateOperation:
             ):
                 raise ValueError("UID-mapped secret files unavailable")
             _require_mapped_secret_groups(mapped_gid)
+            phase = "previous_active"
             previous = inspect_analytics_active_state()
             if (
                 type(previous) is not AnalyticsActiveState
@@ -1027,10 +1046,12 @@ class AnalyticsSuccessorCandidateOperation:
                 or previous.deployment_authorized is not False
             ):
                 raise ValueError("previous signed 0.15.0 unavailable")
+            phase = "empty_candidate"
             absent()
             # The existing named bridge is not sufficient. The next
             # runtime must use the same immutable internal network ID as
             # the signed active 0.15.0, never an externally reachable bridge.
+            phase = "private_network"
             network_name = docker(
                 image, "network", "inspect", "--format",
                 "{{json .Name}}", _NETWORK,
@@ -1050,8 +1071,10 @@ class AnalyticsSuccessorCandidateOperation:
                 or _strict_json(network_internal.stdout.strip()) is not True
             ):
                 raise ValueError("wrong existing private network")
+            phase = "compose_config"
             if compose(image, "config", "--quiet").stdout != "":
                 raise ValueError("invalid protected two-file Compose")
+            phase = "compose_ps"
             present = compose(
                 image, "ps", "--all", "--format",
                 "json", service,
@@ -1060,6 +1083,7 @@ class AnalyticsSuccessorCandidateOperation:
                 raise ValueError("previous green instance exists")
             # This pull is scoped to the broker's genuine sealed capability;
             # only its future durable replay-admitted executor may call us.
+            phase = "signed_pull"
             object.__getattribute__(self, "_pull")(
                 request,
                 timeout=min(
@@ -1075,6 +1099,7 @@ class AnalyticsSuccessorCandidateOperation:
             ):
                 raise ValueError("active image/route moved during pull")
             absent()
+            phase = "local_digest"
             digest = _strict_json(docker(
                 image, "image", "inspect", "--format",
                 "{{json .RepoDigests}}", image,
@@ -1084,6 +1109,7 @@ class AnalyticsSuccessorCandidateOperation:
             # From this instant a failed Docker command MAY have created
             # green. Cleanup is limited to the exact image and green service.
             candidate_may_exist = True
+            phase = "compose_start"
             compose(
                 image, "up", "--detach", "--no-deps", "--no-recreate",
                 "--no-build", "--pull", "never", service,
@@ -1093,6 +1119,7 @@ class AnalyticsSuccessorCandidateOperation:
             ).stdout.strip()
             if _CONTAINER_ID.fullmatch(identifier) is None:
                 raise ValueError("unconfirmed candidate container")
+            phase = "candidate_hardening"
             checks = (
                 ("{{json .Config.Image}}", image),
                 ("{{json .Config.User}}", "10001:10001"),
@@ -1131,6 +1158,7 @@ class AnalyticsSuccessorCandidateOperation:
                 or str(address) == previous.active_child_ip
             ):
                 raise ValueError("candidate has nonprivate or shared address")
+            phase = "candidate_health"
             healthy = False
             for _ in range(_HEALTH_PROBES):
                 status = _strict_json(docker(
@@ -1178,6 +1206,10 @@ class AnalyticsSuccessorCandidateOperation:
                 stop_candidate(request.exact_image_reference)
             raise
         except Exception:
+            try:
+                sys.stderr.write("TASK014_ANALYTICS_SUCCESSOR_CANDIDATE_HOLD phase=" + phase + "\n")
+            except Exception:
+                pass  # Diagnostics must never prevent exact-candidate cleanup.
             object.__setattr__(self, "_deadline", None)
             if candidate_may_exist:
                 safe = stop_candidate(request.exact_image_reference)
