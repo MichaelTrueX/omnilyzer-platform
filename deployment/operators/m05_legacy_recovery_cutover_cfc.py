@@ -818,19 +818,20 @@ def d29_inputs():
     return tuple(result)
 
 
-def d29_sources(*, staged):
+def d29_sources(*, staged, target_sha=D29_SHA, root=D29_ROOT,
+                handoff=D29_HANDOFF, manifest_sha=D29_MANIFEST_SHA):
     """Review user payloads offline, or strictly qualify the staged closed tree."""
     if type(staged) is not bool:
         raise ValueError('Docker29 source mode')
-    raw = checked_read(D29_HANDOFF / 'manifest.json', uid=1005, gid=1005, mode=0o400)
-    if sha(raw) != D29_MANIFEST_SHA:
+    raw = checked_read(handoff / 'manifest.json', uid=1005, gid=1005, mode=0o400)
+    if sha(raw) != manifest_sha:
         raise ValueError('Docker29 manifest changed')
     m = load_json(raw)
-    if (m['target_commit'] != D29_SHA or m['baseline_commit'] != BASE_SHA
+    if (m['target_commit'] != target_sha or m['baseline_commit'] != BASE_SHA
             or len(m['baseline_files_sha256']) != 76
             or set(m['replacement_sha256']) != {'deployment/analytics_executor.py', 'deployment/analytics_route_journal.py', 'deployment/analytics_first_install.py'}):
         raise ValueError('Docker29 source inventory')
-    base = D29_ROOT if staged else Path(OLD_ROOT)
+    base = root if staged else Path(OLD_ROOT)
     parent_trusted(base / 'deployment/analytics_first_install.py')
     meta = base.lstat()
     if not stat.S_ISDIR(meta.st_mode) or (meta.st_uid, meta.st_gid, stat.S_IMODE(meta.st_mode)) != (0, 0, 0o755):
@@ -848,7 +849,7 @@ def d29_sources(*, staged):
         raise ValueError('Docker29 closed source tree changed')
     for name, expected in {**m['baseline_files_sha256'], **m['replacement_sha256']}.items():
         replacement = not staged and name in m['replacement_sha256']
-        p = D29_HANDOFF / 'payload' / name if replacement else base / name
+        p = handoff / 'payload' / name if replacement else base / name
         raw = checked_read(p, uid=1005 if replacement else 0, gid=1005 if replacement else 0,
                            mode=0o400 if replacement else 0o644, maximum=1048576)
         if sha(raw) != expected:
@@ -880,16 +881,18 @@ def d29_sources(*, staged):
         raise ValueError('Docker29 current source closure changed')
 
 
-def d29_records():
+def d29_records(*, archived=False):
     """Bind the exact failed run; no SQLite write, expiry reset or new authority."""
     meta = ROUTE.parent.lstat()
     if (not stat.S_ISDIR(meta.st_mode)
             or (meta.st_uid, meta.st_gid, stat.S_IMODE(meta.st_mode)) != (991, 991, 0o700)
-            or set(os.listdir(ROUTE.parent)) != {'transaction.json', 'slot-retirement.json', 'executions'}):
+            or type(archived) is not bool
+            or set(os.listdir(ROUTE.parent)) != ({'transaction.json', 'executions'} if archived else {'transaction.json', 'slot-retirement.json', 'executions'})):
         raise ValueError('Docker29 route directory identity or inventory changed')
     if sha(checked_read(ROUTE, uid=991, gid=991, mode=0o600)) != '284ef19a135a519d3412ff2a013ff365eae0f432bd4dd8f689e0681b7c548917':
         raise ValueError('Docker29 original route changed')
-    pending = checked_read(D29_PENDING, uid=991, gid=991, mode=0o600)
+    pending_path = D29_RESUME_CUSTODY / 'original-retirement.uid991.json' if archived else D29_PENDING
+    pending = checked_read(pending_path, uid=991, gid=991, mode=0o600)
     if sha(pending) != D29_PENDING_SHA:
         raise ValueError('Docker29 pending intent changed')
     v = load_json(pending)
@@ -946,15 +949,15 @@ def d29_live():
         raise ValueError('Docker29 live stopped-slot boundary failed')
 
 
-def d29_selected_admission():
+def d29_selected_admission(*, source_root=D29_ROOT, source_sha=D29_SHA):
     """Actual UID991 source loader and legacy admission, without a socket request."""
-    code = ('import os,sys;sys.path.insert(0,' + repr(str(D29_ROOT)) + ');'
+    code = ('import os,sys;sys.path.insert(0,' + repr(str(source_root)) + ');'
             'os.environ["ANALYTICS_REVIEWED_SUPERVISOR_V2"]="1";'
             'from deployment.analytics_executor_service_config import load_analytics_executor_service_config;'
             'from deployment.analytics_route_journal import AnalyticsRouteJournal;'
             'from deployment.analytics_executor import _review_root_attested_legacy_0160_restart;'
             's,i=load_analytics_executor_service_config(require_successor=True);'
-            'assert s["reviewed_installed_commit"]==' + repr(D29_SHA) + ' and i["expected_workflow_sha"]==' + repr(BOOT_WORKFLOW) + ';'
+            'assert s["reviewed_installed_commit"]==' + repr(source_sha) + ' and i["expected_workflow_sha"]==' + repr(BOOT_WORKFLOW) + ';'
             'j=AnalyticsRouteJournal();'
             'assert _review_root_attested_legacy_0160_restart(journal=j,intent=j.read(),identities=i) is None;'
             'print("D29_SELECTED_UID991_READONLY_ADMISSION_PASS")')
@@ -1125,8 +1128,206 @@ def d29_main(argv):
         D29_CUSTODY = previous_custody
 
 
+# Section: exact reviewed completion fix AFTER the successful be6a resume.
+RF_SHA = '270eddbdf09309d7c62d903fc054c75e7be75a67'
+RF_ROOT = Path('/opt/omnilyzer/deployment/analytics-app-release-' + RF_SHA)
+RF_HANDOFF = Path('/home/omnigpt/repos/omnilyzer-platform/.delivery/m05-pr316-source-stage-270e-20261205')
+RF_REVIEW = Path('/home/omnigpt/repos/omnilyzer-platform/.delivery/m05-pr316-recovery-cutover-270e-20261205/payload')
+RF_MANIFEST_SHA = '92026eaeb1b179645068bb4b52ce57f0a4849353672894529073c7d812b852ab'
+RF_CUSTODY = Path('/var/lib/omnilyzer/deployment/.m05-completion-fix-270e-20261205')
+RF_PLAN = (('/etc/omnilyzer/deployment/broker/analytics.json', 'f816a1f70687e03ac83ff787814681ede4a642f262cf7ef89a8cfad35d6899a5', 'c9d8e234cd696aba0ded18d79539d47b458ee2baa72dbe1079ccd7c77db57034', 416, 990), ('/etc/omnilyzer/deployment/dev/analytics-executor.json', 'f816a1f70687e03ac83ff787814681ede4a642f262cf7ef89a8cfad35d6899a5', 'c9d8e234cd696aba0ded18d79539d47b458ee2baa72dbe1079ccd7c77db57034', 416, 991), ('/etc/systemd/system/omnilyzer-deployment-analytics-executor.service.d/analytics-v2-source.conf', 'f6674ecf0556312f7995467ab8126a92c6b39211bdcc5dcd7b7f9cb667ee24a8', '7c0e37bce250ffcc33c7374675ee50ff7bfcfa806a44b510f47107f7493b27e1', 420, 0), ('/etc/systemd/system/omnilyzer-deployment-broker.service.d/analytics-v2-source.conf', 'aea2793f2d07460fabb1177de61ee97b88f14d54d27a6d141c8c80fded84ca47', '1eb1c3446caefdb7120cf7d3d4fb45e70893bb76a719c7e4141c32ab44eeb5fa', 420, 0))
+
+
+def rf_recovered_custody():
+    """Both original one-use attempts remain exact, including the UID991 archive."""
+    common = {'manifest.json': '0783352660f8a0b67e770b123be23b7de44fb38c534aa1bc32215fbd7d236051',
+              'pending-before.json': D29_PENDING_SHA,
+              **{'config-before-' + str(i): row[1] for i, row in enumerate(D29_PLAN)}}
+    receipt_sha = 'eba00912c2eb51adaac87c3ef8c8c9a2ffdde9a983d6f25ad648368062dc1601'
+    for directory, marker, archive in (
+        (D29_INITIAL_CUSTODY, 'ROLLBACK_QUIESCED_WITH_ORIGINAL_PENDING', False),
+        (D29_RESUME_CUSTODY, 'RECOVERED_NOT_TASK014_ACCEPTANCE', True),
+    ):
+        parent_trusted(directory / 'manifest.json')
+        st = directory.lstat()
+        expected = {**common, marker: receipt_sha}
+        if archive:
+            expected['original-retirement.uid991.json'] = D29_PENDING_SHA
+        if (not stat.S_ISDIR(st.st_mode)
+                or (st.st_uid, st.st_gid, stat.S_IMODE(st.st_mode)) != (0, 0, 0o700)
+                or set(os.listdir(directory)) != set(expected)):
+            raise ValueError('completion fix prior recovery custody changed')
+        for name, digest in expected.items():
+            uid, gid = (991, 991) if name == 'original-retirement.uid991.json' else (0, 0)
+            if sha(checked_read(directory / name, uid=uid, gid=gid, mode=0o600)) != digest:
+                raise ValueError('completion fix prior recovery evidence changed')
+
+
+def rf_inputs():
+    """Only exact four-file cd3f -> 270e source selection; no authority change."""
+    rows = []
+    raw_manifest = checked_read(RF_HANDOFF / 'manifest.json', uid=1005, gid=1005, mode=0o400)
+    if sha(raw_manifest) != RF_MANIFEST_SHA:
+        raise ValueError('completion fix source manifest changed')
+    manifest = load_json(raw_manifest)
+    for name, before, after, mode, gid in RF_PLAN:
+        path = Path(name)
+        parent_trusted(path)
+        old = checked_read(path, uid=0, gid=gid, mode=mode)
+        new = checked_read(RF_REVIEW / name.lstrip('/'), uid=1005, gid=1005, mode=0o400)
+        if sha(old) != before or sha(new) != after:
+            raise ValueError('completion fix preimage or target changed')
+        if name.endswith('.json'):
+            a, b = load_json(old), load_json(new)
+            if (set(a) != set(b)
+                    or {key for key in a if a[key] != b[key]} != {'reviewed_installed_commit', 'source_sha256'}
+                    or a['reviewed_installed_commit'] != D29_SHA
+                    or b['reviewed_installed_commit'] != RF_SHA
+                    or a['expected_workflow_sha'] != BOOT_WORKFLOW
+                    or b['expected_workflow_sha'] != BOOT_WORKFLOW
+                    or set(a['source_sha256']) != set(b['source_sha256'])
+                    or {key for key in a['source_sha256'] if a['source_sha256'][key] != b['source_sha256'][key]}
+                    != {'deployment/analytics_executor.py', 'deployment/analytics_route_journal.py'}
+                    or any(b['source_sha256'][key] != value for key, value in manifest['replacement_sha256'].items())):
+                raise ValueError('completion fix authority delta widened')
+        elif (old.count(str(D29_ROOT).encode()) != 1
+                or new != old.replace(str(D29_ROOT).encode(), str(RF_ROOT).encode())):
+            raise ValueError('completion fix unit delta widened')
+        rows.append((path, old, new, mode, gid))
+    return tuple(rows)
+
+
+def rf_sources(*, staged):
+    """Qualify both closed old/current trees and the same pinned new stage bytes."""
+    d29_sources(staged=True)
+    d29_sources(staged=staged, target_sha=RF_SHA, root=RF_ROOT,
+                handoff=RF_HANDOFF, manifest_sha=RF_MANIFEST_SHA)
+
+
+def rf_boundary(root):
+    """Healthy recovered controllers, idle executor, unchanged signed private route."""
+    for unit, active_state, sub in ((BROKER, 'active', 'running'),
+                                    (SOCKET, 'active', 'listening'),
+                                    (EXECUTOR, 'inactive', 'dead'),
+                                    (D29_LOOPBACK, 'active', 'running')):
+        if d29_unit_state(unit) != {'LoadState': 'loaded', 'ActiveState': active_state,
+                                   'SubState': sub, 'Result': 'success'}:
+            raise ValueError('completion fix controller boundary changed')
+    verify_service_selection(str(root))
+    d29_records(archived=True)
+    d29_live()
+
+
+def rf_sync():
+    for path in (RF_CUSTODY, RF_CUSTODY.parent):
+        fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
+
+def rf_switch(originals):
+    """One source switch; on failure restore the actually healthy cd3f baseline."""
+    parent_trusted(RF_CUSTODY)
+    os.mkdir(RF_CUSTODY, 0o700)
+    for i, (_, old, _, _, _) in enumerate(originals):
+        write_exclusive(RF_CUSTODY / ('config-before-' + str(i)), old, gid=0, mode=0o600)
+    write_exclusive(RF_CUSTODY / 'manifest.json', json.dumps({
+        'previous': D29_SHA, 'target': RF_SHA, 'replay_sha256': D29_REPLAY_SHA,
+        'targets': [{'path': str(p), 'before': sha(a), 'after': sha(b)} for p, a, b, _, _ in originals],
+    }, sort_keys=True).encode(), gid=0, mode=0o600)
+    rf_sync()
+    phase = 'stop_controllers'
+    try:
+        for unit in (BROKER, SOCKET, EXECUTOR):
+            phase = 'stop:' + unit
+            systemctl('stop', unit)
+        phase = 'stopped_records'
+        if any(active(unit) for unit in (BROKER, SOCKET, EXECUTOR)):
+            raise ValueError('completion fix controllers not stopped')
+        d29_records(archived=True)
+        d29_live()
+        for path, _, new, mode, gid in originals:
+            phase = 'select:' + str(path)
+            atomic_replace(path, new, gid=gid, mode=mode)
+        phase = 'daemon_reload'
+        systemctl('daemon-reload')
+        phase = 'selected_uid991_admission'
+        d29_selected_admission(source_root=RF_ROOT, source_sha=RF_SHA)
+        for unit in (SOCKET, BROKER):
+            phase = 'start:' + unit
+            systemctl('start', unit)
+        phase = 'new_boundary'
+        rf_boundary(RF_ROOT)
+        phase = 'success_receipt'
+        write_exclusive(RF_CUSTODY / 'SOURCE_SWITCH_COMPLETE', RF_SHA.encode(), gid=0, mode=0o600)
+        rf_sync()
+    except BaseException as original:
+        try:
+            failure = {'phase': phase, 'category': type(original).__name__}
+            if isinstance(original, subprocess.CalledProcessError):
+                failure['returncode'] = original.returncode
+            write_exclusive(RF_CUSTODY / 'FAILURE.json', json.dumps(failure, sort_keys=True).encode(), gid=0, mode=0o600)
+            rf_sync()
+        except BaseException:
+            pass
+        try:
+            for unit in (BROKER, SOCKET, EXECUTOR):
+                systemctl('stop', unit)
+            for path, old, _, mode, gid in originals:
+                atomic_replace(path, old, gid=gid, mode=mode)
+                if checked_read(path, uid=0, gid=gid, mode=mode) != old:
+                    raise ValueError('completion fix rollback bytes changed')
+            systemctl('daemon-reload')
+            d29_selected_admission()
+            for unit in (SOCKET, BROKER):
+                systemctl('start', unit)
+            rf_boundary(D29_ROOT)
+            write_exclusive(RF_CUSTODY / 'ROLLBACK_TO_RECOVERED_CD3F', D29_SHA.encode(), gid=0, mode=0o600)
+            rf_sync()
+        except BaseException as error:
+            for unit in (BROKER, SOCKET, EXECUTOR):
+                try:
+                    systemctl('stop', unit)
+                except BaseException:
+                    pass
+            try:
+                write_exclusive(RF_CUSTODY / 'ROLLBACK_UNVERIFIED_HOLD', RF_SHA.encode(), gid=0, mode=0o600)
+                rf_sync()
+            except BaseException:
+                pass
+            raise RuntimeError('M05_COMPLETION_FIX_ROLLBACK_UNVERIFIED_HOLD') from error
+        raise
+
+
+def rf_main(argv):
+    if argv not in (['--preflight-review-fix'], ['--switch-review-fix']):
+        raise ValueError('completion fix unsupported operation')
+    import socket
+    if socket.gethostname() != 'omnilyzerdev' or (os.getuid(), os.geteuid(), os.getgid(), os.getegid()) != (0, 0, 0, 0):
+        raise PermissionError('completion fix exact DEV root required')
+    parent_trusted(OPERATOR)
+    if Path(__file__) != OPERATOR:
+        raise PermissionError('completion fix operator path changed')
+    checked_read(OPERATOR, uid=0, gid=0, mode=0o500, maximum=131072)
+    if RF_CUSTODY.exists() or RF_CUSTODY.is_symlink():
+        raise ValueError('completion fix one-use custody exists')
+    rf_recovered_custody()
+    originals = rf_inputs()
+    rf_sources(staged=True)
+    rf_boundary(D29_ROOT)
+    if argv == ['--preflight-review-fix']:
+        print('M05_COMPLETION_FIX_PREFLIGHT_PASS', RF_SHA)
+        return
+    rf_switch(originals)
+    print('M05_COMPLETION_FIX_SOURCE_SWITCH_PASS_NOT_TASK014', RF_SHA)
+
+
 def main(argv: list[str]) -> None:
     """Allow only root preflight and one irreversible tracked source cutover."""
+    if argv in (["--preflight-review-fix"], ["--switch-review-fix"]):
+        return rf_main(argv)
     if argv in (["--preflight-docker29"], ["--recover-docker29"],
                 ["--preflight-docker29-resume"], ["--resume-docker29"]):
         return d29_main(argv)

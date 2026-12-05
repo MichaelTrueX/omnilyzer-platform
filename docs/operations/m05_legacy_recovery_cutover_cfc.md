@@ -1,5 +1,85 @@
 # M05 Task14B P0: DEV-only recovery-aware immutable source cutover
 
+## Current: recovered cd3f baseline; reviewed completion correction (5 December)
+
+The owner-approved **be6a0d8** separate resume was actually executed ONCE and
+passed. Broker active/running, Analytics socket active/listening, loopback
+active/running, executor idle/dead, all Resultsuccess; sourcecd3f selected.
+Signed0.16.0 green/a0ce remained readyz/livez200, blue stayed stopped, replay
+remained0dd19465. Original failed abea attempt and separate successful resume
+custodies, including archived original pending, remain immutable. This is
+controller/baseline recovery, not Task014 or signed0.16.1 acceptance.
+
+The included external exact-cd3f review at09:36UTC identified three further
+completion/publication problems and three test weaknesses. PR316 runtime
+`270eddbdf09309d7c62d903fc054c75e7be75a67` addresses all six. Its executor and
+journal are the only runtime bytes changed from installedcd3f; the historical
+migration operator also changes source-only and MUST NOT remint its certificate.
+PR317 stage operator SHA256 `737cf22fff9d895f5474b0b87f051124dfdcd5ab33ccf4184def6588ab05e256`
+uses manifest `92026eaeb1b179645068bb4b52ce57f0a4849353672894529073c7d812b852ab`.
+
+### Exact proposed switch, not yet authorized or installed
+
+Current PR318 operator SHA256 `7c66468387c12ffb763beb8a5043dd3e0c0ff5d51bfc95ea78f73e7525ecb014` preserves historical modes and
+adds ONLY `--preflight-review-fix` / `--switch-review-fix`. It requires:
+
+- Both exact historical recovery custodies (failed and successful), their
+  original hashes, unchanged protected legacy certificate/receipt and replay.
+- Actual healthy recoveredcd3f controllers, idle executor, same signed green,
+  stopped blue and private routes; no pending retirement in the live directory.
+- Current four exact cd3f config/drop-in preimages. Only installed source SHA,
+  the two corrected module hashes and the two WorkingDirectory paths change.
+  No workflow, owner trust, shared broker, registry, DB, routing or unit settings.
+- Closed root76-file currentcd3f/baa5 and new270e source validation; original
+  root importer remains pinned with its61-file import closure. New user0400
+  handoffs are `.delivery/m05-pr316-source-stage-270e-20261205` and
+  `.delivery/m05-pr316-recovery-cutover-270e-20261205`.
+- New exclusive root0700 custody `.m05-completion-fix-270e-20261205`, fsynced
+  root0600 beforeimages/manifest before stopping broker/socket/idle executor.
+  Loopback and app containers remain running. Four atomic file replacements,
+  daemon reload, REAL UID991 new-source legacy admission, socket/broker start,
+  exact manager source/controller/live/replay recheck, then success receipt.
+- On failure, bounded phase/category/returncode is saved before restoring all
+  four cd3f preimages, old UID991 admission and healthy old controllers. A failed
+  restore is explicitly unverified and quiesces controllers while preserving
+  loopback. No automatic retry, replay reset, Docker/SQL/route operation.
+
+Before installing either replacement operator, preserve installed stage259c
+and recoverybe6a exclusively as root0600 and record the exact new owner GO.
+Neither the consumed be6a resume nor old Task014 approvals authorize these
+changed bytes implicitly. No existing source generation is patched in place.
+
+### Qualification and entry to Task014
+
+- Runtime: eight affected modules, **378 tests:377 PASS/1 platformskip**, local
+  Python3.14 and actual unprivileged DEV Python3.12.3. Use `umask 000` for the
+  existing setgid fixture; no production permission assertions are weakened.
+- Native root read-only source assembly **76/76, imports61** PASS; proposed
+  cutover component matrix **5/5 PASS**, including actual current UID991
+  admission and both existing recovery custodies. New target/custody absent.
+- Private mountnamespace copy-on-write qualification: real root source staging
+  and76-file validation, real four-file switch and UID991 new-source admission
+  PASS. Injected error AFTER real new UID991 admission restores actual old
+  files and REAL old UID991 admission PASS. PID1 controls/manager selection
+  are explicitly simulated; no host file/controller/replay mutation or dispatch.
+- Codex authored these corrections and supplies developer evidence, not
+  independent approval. No purchased/paid review is requested. Preserve any
+  qualified independent exact-head verdict and the owner's formally bounded
+  policy alternative; request new precise installation/one-run GO only after
+  this concrete package and evidence are available.
+
+Proposed Task014 input SHA256 `fda0b8c456b2717f17709030330f0f671ee947a93d3721fda077eea6c2db77ff`
+changes ONLY `analytics_installed_commit` from prior approvedinput5f5f56a to
+runtime270e. Existing producer validation with authenticated metadata resolution
+PASS. It retains product50540916, workflow0a11, original Task01344025756074 and
+identical signed OCIc155f108. Old request files/approvals remain preserved and
+unused; no once-only dispatch marker has been created. A single NEW precise
+GO must bind this changed input before dispatch, after actual root switch and
+all entry checks. No PROD action is included.
+
+Everything below is historical evidence of earlier exact packages/decisions.
+
+
 Status: approved runtime cd3f is actually staged, but its one authorized
 root recovery returned HOLD and verified quiesced rollback. Original pending,
 replay and four configuration preimages are restored. Signed0.16.0 still

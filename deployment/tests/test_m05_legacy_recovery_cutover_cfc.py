@@ -576,5 +576,120 @@ class Docker29RecoveryTests(unittest.TestCase):
             mkdir.assert_not_called()
 
 
+class ReviewedCompletionFixTests(unittest.TestCase):
+    """One bounded source switch from the ACTUAL recovered cd3f baseline."""
+
+    def test_exact_recovered_controller_boundary_and_idle_executor(self):
+        expected={m.BROKER:('active','running'),m.SOCKET:('active','listening'),
+                  m.EXECUTOR:('inactive','dead'),m.D29_LOOPBACK:('active','running')}
+        states={u:{'LoadState':'loaded','ActiveState':a,'SubState':b,'Result':'success'}
+                for u,(a,b) in expected.items()}
+        with patch.object(m,'d29_unit_state',side_effect=lambda u:states[u]), \
+             patch.object(m,'verify_service_selection') as source, \
+             patch.object(m,'d29_records') as records,patch.object(m,'d29_live'):
+            m.rf_boundary(m.D29_ROOT)
+            source.assert_called_once_with(str(m.D29_ROOT))
+            records.assert_called_once_with(archived=True)
+            for unit in expected:
+                old=states[unit];states[unit]={**old,'Result':'exit-code'}
+                with self.subTest(unit=unit),self.assertRaises(ValueError):m.rf_boundary(m.D29_ROOT)
+                states[unit]=old
+
+    def test_exact_new_target_inventory_and_runtime_delta(self):
+        if not m.RF_REVIEW.is_dir():self.skipTest('Requires exact private DEV correction handoff')
+        self.assertEqual(len(m.RF_PLAN),4)
+        for name,before,after,mode,gid in m.RF_PLAN:
+            old=(m.D29_REVIEW/name.lstrip('/')).read_bytes()
+            new=(m.RF_REVIEW/name.lstrip('/')).read_bytes()
+            self.assertEqual(hashlib.sha256(old).hexdigest(),before)
+            self.assertEqual(hashlib.sha256(new).hexdigest(),after)
+            if name.endswith('.json'):
+                a,b=json.loads(old),json.loads(new)
+                self.assertEqual({k for k in a if a[k]!=b[k]}, {'source_sha256','reviewed_installed_commit'})
+                self.assertEqual({k for k in a['source_sha256'] if a['source_sha256'][k]!=b['source_sha256'][k]},
+                                 {'deployment/analytics_executor.py','deployment/analytics_route_journal.py'})
+                self.assertEqual(a['expected_workflow_sha'],b['expected_workflow_sha'])
+            else:self.assertEqual(new,old.replace(str(m.D29_ROOT).encode(),str(m.RF_ROOT).encode()))
+
+    def test_new_cli_denies_nonroot_and_used_custody_before_source_or_controls(self):
+        with patch.object(m.os,'getuid',return_value=1005),patch.object(m,'rf_sources') as sources:
+            with self.assertRaises(PermissionError):m.rf_main(['--switch-review-fix'])
+            sources.assert_not_called()
+        with tempfile.TemporaryDirectory() as temp,ExitStack() as stack:
+            for fn in ('getuid','geteuid','getgid','getegid'):stack.enter_context(patch.object(m.os,fn,return_value=0))
+            stack.enter_context(patch.object(m,'__file__',str(m.OPERATOR)))
+            stack.enter_context(patch.object(m,'parent_trusted'))
+            stack.enter_context(patch.object(m,'checked_read',return_value=b'operator'))
+            stack.enter_context(patch.object(m,'RF_CUSTODY',Path(temp)))
+            stack.enter_context(patch('socket.gethostname',return_value='omnilyzerdev'))
+            mutation=stack.enter_context(patch.object(m,'rf_switch'))
+            with self.assertRaisesRegex(ValueError,'one-use'):m.rf_main(['--switch-review-fix'])
+            mutation.assert_not_called()
+
+    def transaction(self,*,failure=None,diagnostic_failure=False):
+        events=[];files={};states={m.BROKER:True,m.SOCKET:True,m.EXECUTOR:False,m.D29_LOOPBACK:True}
+        rows=((Path('/etc/test-one'),b'old-one',b'new-one',0o640,990),
+              (Path('/etc/test-two'),b'old-two',b'new-two',0o640,991))
+        def control(*args):
+            events.append(('control',)+args)
+            if len(args)>1:states[args[1]]=args[0]=='start'
+        def replace(path,data,**kwargs):
+            if failure=='rollback' and data==b'old-one':raise OSError('injected restore failure')
+            files[path]=data;events.append(('replace',data))
+        def write(path,data,**kwargs):
+            if diagnostic_failure and path.name=='FAILURE.json':raise OSError('diagnostic disk failure')
+            files[path]=data;events.append(('write',path.name))
+        def admit(**kwargs):
+            events.append(('admit',kwargs.get('source_sha',m.D29_SHA)))
+            if kwargs and failure in ('admission','rollback'):raise ValueError('injected new admission')
+        def boundary(root):
+            events.append(('boundary',root))
+            self.assertTrue(states[m.BROKER] and states[m.SOCKET] and states[m.D29_LOOPBACK])
+            self.assertFalse(states[m.EXECUTOR])
+            if root==m.RF_ROOT and failure=='boundary':raise ValueError('injected final boundary')
+        patches={'parent_trusted':lambda p:None,'write_exclusive':write,'rf_sync':lambda:events.append(('sync',)),
+                 'systemctl':control,'active':lambda u:states[u],'atomic_replace':replace,
+                 'd29_records':lambda **kw:events.append(('records',kw)), 'd29_live':lambda:None,
+                 'd29_selected_admission':admit,'rf_boundary':boundary,'checked_read':lambda p,**kw:files[p]}
+        with ExitStack() as stack:
+            for name,fn in patches.items():stack.enter_context(patch.object(m,name,side_effect=fn))
+            stack.enter_context(patch.object(m.os,'mkdir',side_effect=lambda *a:events.append(('mkdir',))))
+            try:m.rf_switch(rows)
+            except BaseException as error:return events,files,states,error
+        return events,files,states,None
+
+    def test_switch_snapshots_durable_before_stop_and_uid991_before_start(self):
+        events,files,states,error=self.transaction();self.assertIsNone(error)
+        self.assertLess(events.index(('sync',)),events.index(('control','stop',m.BROKER)))
+        self.assertLess(events.index(('admit',m.RF_SHA)),events.index(('control','start',m.SOCKET)))
+        self.assertIn(('write','SOURCE_SWITCH_COMPLETE'),events)
+        self.assertNotIn(('control','stop',m.D29_LOOPBACK),events)
+        self.assertEqual(files[Path('/etc/test-one')],b'new-one')
+
+    def test_admission_or_final_boundary_failure_restores_healthy_cd3f(self):
+        for failure in ('admission','boundary'):
+            with self.subTest(failure=failure):
+                events,files,states,error=self.transaction(failure=failure)
+                self.assertIsInstance(error,ValueError)
+                self.assertEqual(files[Path('/etc/test-one')],b'old-one')
+                self.assertIn(('boundary',m.D29_ROOT),events)
+                self.assertIn(('write','ROLLBACK_TO_RECOVERED_CD3F'),events)
+                self.assertNotIn(('write','SOURCE_SWITCH_COMPLETE'),events)
+                self.assertIn('phase',json.loads(files[m.RF_CUSTODY/'FAILURE.json']))
+
+    def test_diagnostic_failure_does_not_prevent_healthy_rollback(self):
+        events,files,states,error=self.transaction(failure='admission',diagnostic_failure=True)
+        self.assertIsInstance(error,ValueError)
+        self.assertIn(('write','ROLLBACK_TO_RECOVERED_CD3F'),events)
+
+    def test_unverified_rollback_quiesces_controllers_and_retains_loopback(self):
+        events,files,states,error=self.transaction(failure='rollback')
+        self.assertRegex(str(error),'ROLLBACK_UNVERIFIED_HOLD')
+        self.assertFalse(any(states[u] for u in (m.BROKER,m.SOCKET,m.EXECUTOR)))
+        self.assertTrue(states[m.D29_LOOPBACK])
+        self.assertIn(('write','ROLLBACK_UNVERIFIED_HOLD'),events)
+        self.assertNotIn(('write','ROLLBACK_TO_RECOVERED_CD3F'),events)
+
+
 if __name__=="__main__":
     unittest.main()
