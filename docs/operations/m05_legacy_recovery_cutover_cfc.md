@@ -59,6 +59,11 @@ an existing multiprocess replay race assertion (4 instead of5 replay losers);
 that unchanged test passed separately, and full suites subsequently passed.
 No assertion, timeout or shared replay source was weakened.
 
+Affected dependent stage/recovery/baseline/preflight/bootstrap stack on actual
+unprivileged DEV: **100/100PASS**. Local stack100:86PASS/14DEV-fixtureskips.
+Local repository-quality945 files PASS. Runtime and operator hashes bind the
+existing three PR branches; no main merge or paid check bypass.
+
 Native root read-only stage assembly76/76/import61 PASS; incident component
 matrix6/6 PASS, including exact new spent records and remaining private route.
 Private copy-on-write namespace: actual root76-file stage, exclusive pending
