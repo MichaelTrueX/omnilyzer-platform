@@ -24,7 +24,7 @@ OP = REPO_OPERATOR if REPO_OPERATOR.is_file() else Path(__file__).with_name(
 SOURCE = REPO
 ORIGINAL = (SOURCE / "deployment/analytics_isolated_source_install.py").read_bytes()
 ROOT = Path("/opt/omnilyzer/deployment/analytics-app-release-330f3255f0067b9ddbe30d50466830bd71a55a11")
-MANIFEST = Path("/home/omnigpt/repos/omnilyzer-platform/.delivery/m05-pr316-source-stage-270e-20261205/manifest.json")
+MANIFEST = Path("/home/omnigpt/repos/omnilyzer-platform/.delivery/m05-pr316-source-stage-9016-20261205/manifest.json")
 HAS_ROOT_FIXTURE = ROOT.is_dir() and MANIFEST.is_file()
 
 

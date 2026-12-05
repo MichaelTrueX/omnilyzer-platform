@@ -3,7 +3,7 @@
 
 Purpose: Stage precisely one new immutable 76-file Task014 Analytics DEV source
          generation from an independently reviewed installed root baseline.
-Related: PR316 HEAD 270eddbdf09309d7c62d903fc054c75e7be75a67,
+Related: PR316 HEAD 90165c211c218588b3ca34e69ab4a8b26c4858c9,
          existing analytics_isolated_source_install.py root importer,
          .m05-ordinary-dev-review-handoff-330f-20261121/manifest.json,
          .m05-ordinary-dev-cutover-330f-20261121.py.
@@ -21,22 +21,22 @@ import sys
 
 # Section 1: exact audited source targets and pinned user-owned review bytes.
 BASE = "330f3255f0067b9ddbe30d50466830bd71a55a11"
-COMMIT = "270eddbdf09309d7c62d903fc054c75e7be75a67"
+COMMIT = "90165c211c218588b3ca34e69ab4a8b26c4858c9"
 PARENT = Path("/opt/omnilyzer/deployment")
 ROOT = PARENT / ("analytics-app-release-" + BASE)
 DEST = PARENT / ("analytics-app-release-" + COMMIT)
 OPERATOR = Path("/usr/local/libexec/omnilyzer-m05-ordinary-source-stage-cfc.py")
 SCRATCH = PARENT / ".m05-ordinary-reviewed-source-f4a69fc9a3afa361255365ed6d19419bcb58c1c8"
-HANDOFF = Path("/home/omnigpt/repos/omnilyzer-platform/.delivery/m05-pr316-source-stage-270e-20261205")
+HANDOFF = Path("/home/omnigpt/repos/omnilyzer-platform/.delivery/m05-pr316-source-stage-9016-20261205")
 MANIFEST = HANDOFF / "manifest.json"
-MANIFEST_SHA = "92026eaeb1b179645068bb4b52ce57f0a4849353672894529073c7d812b852ab"
+MANIFEST_SHA = "bf4bb08305c54e48cb57a89ea70078114f2e37ac75c6e3017833c11e2f2de40f"
 # Owner-root verified after the broker SHA rebinding; this root-installed
 # importer must remain bit-for-bit identical, not merely root-owned.
 INSTALLER_SHA = "cc7dfd7fb022a01772bb2f18fd1705f6e4f15e706903e4b47c8833b7d7f9ac5b"
 INSTALLER = SCRATCH / "deployment/analytics_isolated_source_install.py"
 REPLACEMENTS_SHA = {
     "deployment/analytics_first_install.py":
-        "94e5f09937c68a5d63ea694cba2c235288dd14911649526af887216409279825",
+        "15e5b9b3d288f051482dc81849f8781dbfe9a6452924b434954e84efad534ae3",
     "deployment/analytics_executor.py":
         "7132564858938e7044179a7590e2291c910c7cb08a07681ad7dce6c994d1ee2d",
     "deployment/analytics_route_journal.py":

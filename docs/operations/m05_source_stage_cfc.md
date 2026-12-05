@@ -1,5 +1,15 @@
 ## Completion reconciliation and retained Docker29 correction — 5 December 2026
 
+Current candidate-root correction: target `90165c211c218588b3ca34e69ab4a8b26c4858c9`, manifest SHA256 `bf4bb08305c54e48cb57a89ea70078114f2e37ac75c6e3017833c11e2f2de40f`,
+stage operator SHA256 `499123c218b4478ef38f613f9a0219f309478ab04d4039f15718c5052921e8bd`.
+Handoff `.delivery/m05-pr316-source-stage-9016-20261205`. Only first-install
+runtime bytes change from installed270e, binding ordinary candidate Compose to
+the same protected generation4 loader root. No installed source patch; no
+certificate remint, workflow/replay change, service operation or Task014 retry.
+Task01447508092399 is spent with slot_empty; next actual recovery and fresh
+request require their exact reviewed owner authority. Earlier records follow.
+
+
 Current correction: target `270eddbdf09309d7c62d903fc054c75e7be75a67`, manifest SHA256 `92026eaeb1b179645068bb4b52ce57f0a4849353672894529073c7d812b852ab`,
 operator SHA256 `737cf22fff9d895f5474b0b87f051124dfdcd5ab33ccf4184def6588ab05e256`.
 Three runtime replacements remain the same fixed paths; executor/journal bytes
