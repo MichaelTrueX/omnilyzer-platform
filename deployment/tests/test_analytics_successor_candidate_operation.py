@@ -123,11 +123,17 @@ class SyntheticGreenRunner:
             )
             return CommandResult(0, json.dumps([digest]), "")
         if parts[:2] == ("container", "stop"):
-            assert parts == ("container", "stop", "--time", "15", CID)
+            assert parts[:2] == ("container", "stop")
+            assert parts[2] in ("--time", "--timeout")
+            assert parts[3:] == ("15", CID)
             if self.failure == "stop-error":
                 return CommandResult(1, "", "synthetic stop denial")
             self.running = False
-            return CommandResult(0, CID + "\n", "")
+            # Actual Docker29.8.1 puts the deprecated flag warning on stdout.
+            # Model that producer response so old callers fail the ID check.
+            warning = ("Flag --time has been deprecated, use --timeout instead\n"
+                       if parts[2] == "--time" or self.failure == "stop-stdout-warning" else "")
+            return CommandResult(0, warning + CID + "\n", "")
         if parts[:2] == ("container", "inspect"):
             assert parts[-1] == CID
             wanted = parts[3]
@@ -391,12 +397,20 @@ class AnalyticsSuccessorCandidateStageTests(unittest.TestCase):
         self.assertIsNone(
             self.operation.rollback_staged_successor(self.request, CID),
         )
-        self.assertIn(("container", "stop", "--time", "15", CID),
+        self.assertIn(("container", "stop", "--timeout", "15", CID),
                       self.runner.calls)
         self.assertFalse(any(
             a and a[0] == "compose" and "stop" in a
             for a in self.runner.calls
         ))
+
+    def test_completed_rollback_never_filters_extra_stdout_into_a_valid_ack(self):
+        """Even successful Docker stop must return only the independently pinned ID."""
+        self.assertEqual(self.stage(), CID)
+        self.runner.failure = "stop-stdout-warning"
+        with self.assertRaises(AnalyticsFirstInstallError):
+            self.operation.rollback_staged_successor(self.request, CID)
+        self.assertFalse(self.runner.running)  # Stop happened; completion stays HOLD.
 
     def test_completed_rollback_failed_exact_stop_is_not_reported_success(self):
         """A failed exact-ID stop cannot consume completed rollback authority."""
@@ -673,7 +687,7 @@ class OrdinarySuccessorComposeImagesTests(unittest.TestCase):
                 )
                 self.assertEqual(docker.call_count, 3)
                 self.assertEqual(docker.call_args_list[1].args[1:4],
-                                 ("container", "stop", "--time"))
+                                 ("container", "stop", "--timeout"))
                 self.assertEqual(docker.call_args_list[1].args[-1], target_id)
                 self.assertTrue(all(
                     item.kwargs == {"previous_image": previous, "candidate_slot": slot}
@@ -818,7 +832,7 @@ class OrdinaryBlueCandidateStageTests(unittest.TestCase):
         ))
         self.operation.rollback_staged_successor(self.request, identifier)
         self.assertFalse(self.runner.running)
-        self.assertIn(("container", "stop", "--time", "15", CID), self.runner.calls)
+        self.assertIn(("container", "stop", "--timeout", "15", CID), self.runner.calls)
         self.assertFalse(any(
             "--volumes" in call or "down" in call or "prune" in call
             for call in self.runner.calls
@@ -977,7 +991,7 @@ class DormantRollbackRetirementOperationTests(unittest.TestCase):
         self.assertEqual(docker.call_args_list, [
             call(image, "container", "inspect", "--format",
                  "{{json .State.Running}}", "d" * 64, **suffix),
-            call(image, "container", "stop", "--time", "15", "d" * 64, **suffix),
+            call(image, "container", "stop", "--timeout", "15", "d" * 64, **suffix),
             call(image, "container", "rm", "d" * 64, **suffix),
         ])
         self.assertEqual(dormant.call_count, 2)
