@@ -142,3 +142,28 @@ the same operator, one failed DEV functional probe with verified rollback,
 and rejection of duplicate or ambiguous operations. Record elapsed time,
 active work, tokens and failure cause for comparison with prior routine
 releases.
+
+### Private DEV host pilot
+
+[The dedicated Compose profile](../../deployment/runtime/dev/analytics.compose.direct-pilot.yaml)
+inherits the reviewed Analytics service hardening and selects its own
+project, loopback-only port 3147, external isolated database network and
+file secret directory. It requires an isolated synthetic dataset and
+an authorized test account. The existing DEV database network, secrets,
+slot project and ingress are outside the pilot.
+
+[The read-only preflight](../../deployment/analytics_direct_pilot_preflight.py)
+compares the effective Compose configuration to the reviewed DEV service.
+Invoke `render-review DIGEST` to validate the exact planned OCI reference.
+Invoke `host-review` on omnilyzerdev to observe pilot path metadata, socket
+metadata and loopback availability. These checks leave the decision HOLD.
+They provide no registry, release-signature, secret or database authority.
+
+First live candidate is the existing signed Analytics 0.16.1 from
+[Task013 run 44025756074](https://github.com/MichaelTrueX/omnilyzer-platform/actions/runs/44025756074).
+The earlier owner source approval and the original signed artifact remain
+evidence inputs. A host-side pilot still needs a trusted, read-only handoff
+of the Task013 evidence and OCI artifact, a reviewed separate synthetic
+database and secret custody, an installed DEV admission authority, and
+specific permission to install and start that pilot. Functional acceptance
+must use the existing Workspace and report journey with the test account.

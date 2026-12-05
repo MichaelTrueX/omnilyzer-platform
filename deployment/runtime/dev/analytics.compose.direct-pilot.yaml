@@ -1,0 +1,33 @@
+# File: deployment/runtime/dev/analytics.compose.direct-pilot.yaml
+# Purpose: Render an isolated private DEV candidate with the existing app hardening.
+# Related: analytics.compose.review.yaml, analytics_direct_pilot_preflight.py, ADR 0012.
+# Section: This profile requires separately provisioned pilot custody and DEV GO.
+name: omnilyzer-analytics-direct-pilot
+
+services:
+  analytics-pilot:
+    extends:
+      file: analytics.compose.review.yaml
+      service: analytics-blue
+    profiles: !override [pilot]
+    image: ${ANALYTICS_DIRECT_PILOT_IMAGE:?verified Analytics pilot digest required}
+    ports: !override ["127.0.0.1:3147:3000"]
+    networks: !override [analytics_backend]
+    pull_policy: never
+    restart: "no"
+
+# Section: Dedicated backend and file secrets. The app profile provisions neither.
+networks:
+  analytics_backend:
+    external: true
+    name: omnilyzer-analytics-backend-direct-pilot
+
+secrets:
+  ANALYTICS_COLLECTOR_DATABASE_URL:
+    file: /var/lib/omnilyzer/deployment/analytics/direct-pilot/secrets/COLLECTOR_DATABASE_URL
+  ANALYTICS_DATABASE_URL:
+    file: /var/lib/omnilyzer/deployment/analytics/direct-pilot/secrets/DATABASE_URL
+  ANALYTICS_JWT_REFRESH_SECRET:
+    file: /var/lib/omnilyzer/deployment/analytics/direct-pilot/secrets/JWT_REFRESH_SECRET
+  ANALYTICS_JWT_SECRET:
+    file: /var/lib/omnilyzer/deployment/analytics/direct-pilot/secrets/JWT_SECRET
