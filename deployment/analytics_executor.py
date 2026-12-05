@@ -1217,8 +1217,9 @@ def _review_completed_ordinary_successor_restart(
     original durable FINISHED SQLite replay, verified local OCI RepoDigests,
     Canary and unchanged RootlessKit routing. A missing previous/next signer
     or changed request/receipt fails closed; no Docker/route mutation or
-    replacement credential is minted. Incomplete gen2+ is hard HOLD until
-    separately authorized recovery, not an accidental promotion.
+    replacement credential is minted. An exact durably published completion
+    may reconcile its interrupted SQLite COMMIT after those checks; missing
+    completion or any other incomplete gen2+ remains hard HOLD.
     """
     from .analytics_route_journal import AnalyticsRouteJournal
     from .analytics_active_state_review import inspect_committed_analytics_route
@@ -1258,9 +1259,9 @@ def _review_completed_ordinary_successor_restart(
     status = _read_analytics_execution_status(replay, request_hash)
     completed = journal.read_completed_release(request_hash)
     # A pruned historical FINISHED replay is NOT a live authorization; only
-    # a prior immutable post-FINISHED certificate, with the full original
+    # a prior immutable completion certificate, with the full original
     # owner/source/live-route review below, can prove this old completion.
-    if status not in (None, "finished") or type(completed) is not dict:
+    if status not in (None, "finished", "executing") or type(completed) is not dict:
         # Even a still-retained FINISHED row is not sufficient alone for a
         # future ordinary release. A crash between replay.finish and fsynced
         # completion must HOLD now, not work once then fail after TTL pruning.
@@ -1354,8 +1355,6 @@ def _review_completed_ordinary_successor_restart(
         or getattr(observed, "active_container_id", None) != intent["next_container_id"]
         or journal.read() != intent
         or journal.read_execution(request_hash) != proof
-        or _read_analytics_execution_status(replay, request_hash)
-            not in (None, "finished")
         or completed.get("request_sha256") != request_hash
         or completed.get("image") != intent["next_image"]
         or completed.get("container_id") != intent["next_container_id"]
@@ -1363,6 +1362,21 @@ def _review_completed_ordinary_successor_restart(
         or journal.read_completed_release(request_hash) != completed
     ):
         raise ValueError("ordinary signed active route changed during restart")
+    # Receipt publication is durable before the SQLite COMMIT, under its
+    # writer lock. A crash can roll that COMMIT back while leaving the exact
+    # receipt. Only after ALL signatures/custody/live checks above may startup
+    # complete that metadata transaction. It never re-executes an old request,
+    # mints credentials, changes a route or accepts an executing row as success.
+    current_status = _read_analytics_execution_status(replay, request_hash)
+    if current_status == "executing":
+        journal.reconcile_completed_release(
+            proof["canonical_request"], proof["container_id"], replay_guard=replay,
+        )
+    if (_read_analytics_execution_status(replay, request_hash) not in (None, "finished")
+            or journal.read() != intent
+            or journal.read_execution(request_hash) != proof
+            or journal.read_completed_release(request_hash) != completed):
+        raise ValueError("ordinary completion has not committed")
     return None
 
 

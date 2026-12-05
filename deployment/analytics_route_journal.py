@@ -587,10 +587,11 @@ class AnalyticsRouteJournal:
     ) -> None:
         """Serialize replay finalization and receipt publication with pruning.
 
-        SQLite's writer lock prevents any consume from pruning this execution
-        until after publication and commit. A crash before commit retains the
-        executing state, which restart reconciliation refuses even if the file
-        was already published. This never extends the authorization lifetime.
+        Durable phases are: executing without receipt; fsynced exact receipt
+        with executing (completion pending COMMIT); then committed finished.
+        The writer lock prevents pruning until the receipt is durable. If
+        COMMIT rolls back, only completion metadata may be reconciled, never
+        the deployment or its consumed authorization. Shared replay is frozen.
         """
         from .replay_sqlite import SQLiteReplayGuard, _binding
         from .identity import ReplayError
@@ -599,16 +600,34 @@ class AnalyticsRouteJournal:
         request_hash = hashlib.sha256(canonical_request).hexdigest()
         binding = _binding(jti, expires_at=None, request_hash=request_hash,
                            run_id=run_id, run_attempt=run_attempt)
+        request = json.loads(canonical_request)
+        if (type(request) is not dict or canonical_bytes(request) != canonical_request
+                or type(request.get('github_run_id')) is not int
+                or type(request.get('github_run_attempt')) is not int
+                or request.get('oidc_jti') != binding.jti
+                or request.get('github_run_id') != binding.run_id
+                or request.get('github_run_attempt') != binding.run_attempt):
+            _reject()
 
         def finalize(connection, effective_time):
-            cursor = connection.execute(
+            rows = connection.execute(
+                "SELECT status FROM consumptions WHERE jti = ? "
+                "AND executor_request_sha256 = ? AND github_run_id = ? "
+                "AND github_run_attempt = ?",
+                (binding.jti, binding.request_hash, binding.run_id, binding.run_attempt),
+            ).fetchall()
+            if rows not in ([('executing',)], [('finished',)]):
+                raise ReplayError("replay request is not accepted")
+            # A finished retry is metadata reconciliation only, and must have
+            # the exact existing receipt. It cannot create proof after pruning.
+            if rows == [('finished',)] and self.read_completed_release(request_hash) is None:
+                _reject()
+            connection.execute(
                 "UPDATE consumptions SET status = 'finished' "
                 "WHERE jti = ? AND executor_request_sha256 = ? "
                 "AND github_run_id = ? AND github_run_attempt = ? AND status = 'executing'",
                 (binding.jti, binding.request_hash, binding.run_id, binding.run_attempt),
             )
-            if cursor.rowcount != 1:
-                raise ReplayError("replay request is not accepted")
             def status():
                 rows = connection.execute(
                     "SELECT status FROM consumptions WHERE executor_request_sha256 = ? LIMIT 2",
@@ -616,8 +635,27 @@ class AnalyticsRouteJournal:
                 ).fetchall()
                 return rows[0][0] if len(rows) == 1 else None
             self._record_completed_release(canonical_request, container_id,
-                                           replay_guard=replay_guard, status=status)
+                                           replay_guard=replay_guard, status=status,
+                                           allow_existing=True)
         replay_guard._mutate(finalize)
+
+    def reconcile_completed_release(self, canonical_request: bytes, container_id: str,
+                                    *, replay_guard: object) -> None:
+        """Finish ONLY an already published completion, without deploying.
+
+        The startup caller must first verify both owner signatures, the exact
+        original request and the live immutable image/route. An executing row
+        is never admitted; it must actually commit finished before admission.
+        """
+        request_hash = hashlib.sha256(canonical_request).hexdigest()
+        if self.read_completed_release(request_hash) is None:
+            _reject()
+        request = json.loads(canonical_request)
+        self.finish_and_record_completed_release(
+            canonical_request, container_id, replay_guard=replay_guard,
+            jti=request['oidc_jti'], run_id=request['github_run_id'],
+            run_attempt=request['github_run_attempt'],
+        )
 
     def record_completed_release(
         self, canonical_request: bytes, container_id: str, *, replay_guard: object,
@@ -635,7 +673,8 @@ class AnalyticsRouteJournal:
             status=lambda: _read_analytics_execution_status(replay_guard, request_hash),
         )
 
-    def _record_completed_release(self, canonical_request, container_id, *, replay_guard, status):
+    def _record_completed_release(self, canonical_request, container_id, *, replay_guard, status,
+                                  allow_existing=False):
         from .replay_sqlite import SQLiteReplayGuard
         try:
             if (type(canonical_request) is not bytes
@@ -678,6 +717,14 @@ class AnalyticsRouteJournal:
                 published = False
                 try:
                     name = 'completion-' + request_hash + '.json'
+                    if allow_existing:
+                        existing = self.read_completed_release(request_hash)
+                        if existing is not None:
+                            if canonical_bytes(existing) != payload:
+                                _reject()
+                            # The reader fsyncs the exact opened file and its
+                            # directories. Never replace an existing receipt.
+                            return
                     # Do not expose a final receipt until its full payload
                     # has been fsynced. A random pending name never counts as
                     # an authoritative receipt and cannot block later retry.
