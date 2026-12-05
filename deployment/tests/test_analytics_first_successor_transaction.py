@@ -26,6 +26,8 @@ from dataclasses import replace
 from io import StringIO
 import hashlib
 import os
+import stat
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 import tempfile
@@ -831,8 +833,8 @@ class OrdinarySuccessorTransactionTests(unittest.TestCase):
             side_effect=self.record_execution,
         ))
         self.completion = self.stack.enter_context(patch.object(
-            AnalyticsRouteJournal, "record_completed_release",
-            side_effect=self.record_completed_release,
+            AnalyticsRouteJournal, "finish_and_record_completed_release",
+            side_effect=self.finish_and_record_completed_release,
         ))
         self.stop = self.stack.enter_context(patch.object(
             AnalyticsSuccessorCandidateOperation, "rollback_staged_successor",
@@ -970,6 +972,10 @@ class OrdinarySuccessorTransactionTests(unittest.TestCase):
         if self.failure == "receipt":
             raise RuntimeError("synthetic journal disk loss")
         return None
+
+    def finish_and_record_completed_release(self, raw, container_id, *, replay_guard, jti, run_id, run_attempt):
+        replay_guard.finish_execution(jti, request_hash=self.hash, run_id=run_id, run_attempt=run_attempt)
+        return self.record_completed_release(raw, container_id, replay_guard=replay_guard)
 
     def record_completed_release(self, raw, container_id, *, replay_guard):
         self.assertEqual(raw, self.raw)
@@ -1556,6 +1562,115 @@ class OrdinaryCommittedRestartTests(ReplayTestCase):
         self.journal.record_completed_release(
             self.raw,"b"*64,replay_guard=self.guard)
         self.assertIsNotNone(self.journal.read_completed_release(self.request_hash))
+
+    def test_failed_cleanup_keeps_final_receipt_unchanged_and_holds(self):
+        self.finish()
+        proofs = Path(self.journal._directory) / "executions"
+        final = proofs / ("completion-" + self.request_hash + ".json")
+        original = final.read_bytes()
+        with patch("deployment.analytics_route_journal.os.unlink", side_effect=PermissionError("synthetic")):
+            with self.assertRaises(Exception):
+                self.journal.record_completed_release(self.raw, "b" * 64, replay_guard=self.guard)
+        self.assertEqual(final.read_bytes(), original)
+        self.assertEqual(len(list(proofs.glob(".completion-*.pending"))), 1)
+        self.assertIsNotNone(self.journal.read_completed_release(self.request_hash))
+
+    def test_restart_requires_directory_fsync_and_recovers_after_failure(self):
+        self.finish()
+        real_fsync = os.fsync
+        def fail_directory(fd):
+            if stat.S_ISDIR(os.fstat(fd).st_mode):
+                raise OSError("injected directory sync failure")
+            return real_fsync(fd)
+        with patch("deployment.analytics_route_journal.os.fsync", side_effect=fail_directory):
+            with self.assertRaises(Exception):
+                self.journal.read_completed_release(self.request_hash)
+        self.assertIsNotNone(self.journal.read_completed_release(self.request_hash))
+
+    def test_duplicate_completion_cleans_only_own_pending_file(self):
+        self.finish()
+        proofs = Path(self.journal._directory) / "executions"
+        before = {p.name: p.read_bytes() for p in proofs.iterdir()}
+        with self.assertRaises(Exception):
+            self.journal.record_completed_release(self.raw, "b" * 64, replay_guard=self.guard)
+        self.assertEqual({p.name: p.read_bytes() for p in proofs.iterdir()}, before)
+
+    def test_expired_executing_replay_is_retained_until_receipt(self):
+        self.journal.record_execution(self.raw, "b" * 64)
+        self.now = NOW + 1000
+        self.guard.consume("unrelated-before", expires_at=self.now + 100,
+                           request_hash="d" * 64, run_id=8, run_attempt=1)
+        self.assertEqual(_read_analytics_execution_status(self.guard, self.request_hash), "executing")
+        self.journal.finish_and_record_completed_release(
+            self.raw, "b" * 64, replay_guard=self.guard,
+            jti="jti-1", run_id=7, run_attempt=1)
+        self.assertEqual(_read_analytics_execution_status(self.guard, self.request_hash), "finished")
+        self.guard.consume("unrelated-after", expires_at=self.now + 100,
+                           request_hash="e" * 64, run_id=9, run_attempt=1)
+        self.assertIsNone(_read_analytics_execution_status(self.guard, self.request_hash))
+        self.assertIsNotNone(self.journal.read_completed_release(self.request_hash))
+
+    def test_concurrent_consume_cannot_prune_during_publication(self):
+        from deployment.analytics_route_journal import _rename_completed_receipt_exclusive
+        self.journal.record_execution(self.raw, "b" * 64)
+        self.now = NOW + 1000
+        started, resume = threading.Event(), threading.Event()
+        failures = []
+        def publish(*args):
+            started.set()
+            if not resume.wait(5):
+                raise TimeoutError("test did not resume publication")
+            return _rename_completed_receipt_exclusive(*args)
+        def finish():
+            try:
+                self.journal.finish_and_record_completed_release(
+                    self.raw, "b" * 64, replay_guard=self.guard,
+                    jti="jti-1", run_id=7, run_attempt=1)
+            except Exception as error:
+                failures.append(error)
+        with patch("deployment.analytics_route_journal._rename_completed_receipt_exclusive", side_effect=publish):
+            worker = threading.Thread(target=finish)
+            worker.start()
+            try:
+                self.assertTrue(started.wait(5))
+                with self.assertRaises(Exception):
+                    self.guard.consume("concurrent", expires_at=self.now + 100,
+                                       request_hash="d" * 64, run_id=8, run_attempt=1)
+            finally:
+                resume.set()
+                worker.join(5)
+            self.assertFalse(worker.is_alive())
+        self.assertEqual(failures, [])
+        self.assertIsNotNone(self.journal.read_completed_release(self.request_hash))
+        self.guard.consume("after", expires_at=self.now + 100,
+                           request_hash="e" * 64, run_id=9, run_attempt=1)
+        self.assertIsNone(_read_analytics_execution_status(self.guard, self.request_hash))
+
+    def test_interrupted_after_rename_keeps_restart_in_hold(self):
+        self.journal.record_execution(self.raw, "b" * 64)
+        from deployment.analytics_route_journal import _rename_completed_receipt_exclusive
+        def interrupted(*args):
+            _rename_completed_receipt_exclusive(*args)
+            raise OSError("injected interruption after rename")
+        with patch("deployment.analytics_route_journal._rename_completed_receipt_exclusive", side_effect=interrupted):
+            with self.assertRaises(Exception):
+                self.journal.finish_and_record_completed_release(
+                    self.raw, "b" * 64, replay_guard=self.guard,
+                    jti="jti-1", run_id=7, run_attempt=1)
+        self.assertEqual(_read_analytics_execution_status(self.guard, self.request_hash), "executing")
+        self.assertIsNotNone(self.journal.read_completed_release(self.request_hash))
+        with self.assertRaises(ExecutorUnavailableError):
+            self.attempt()
+
+    def test_publication_failure_rolls_back_replay_transition(self):
+        self.journal.record_execution(self.raw, "b" * 64)
+        with patch("deployment.analytics_route_journal._rename_completed_receipt_exclusive", side_effect=OSError("failure")):
+            with self.assertRaises(Exception):
+                self.journal.finish_and_record_completed_release(
+                    self.raw, "b" * 64, replay_guard=self.guard,
+                    jti="jti-1", run_id=7, run_attempt=1)
+        self.assertEqual(_read_analytics_execution_status(self.guard, self.request_hash), "executing")
+        self.assertIsNone(self.journal.read_completed_release(self.request_hash))
 
     def test_completed_certificate_survives_legitimate_replay_expiry(self):
         """Fresh signed GitHub JTI may prune an old success without breaking boot."""

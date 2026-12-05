@@ -2073,19 +2073,12 @@ def _execute_reviewed_ordinary_successor_transaction(
             raise ValueError("committed writer does not match release")
         phase = "execution_receipt"
         journal.record_execution(canonical_request, candidate_id)
-        phase = "replay_finish"
-        if replay_finish(
-            request.oidc_jti, request_hash=request_hash,
-            run_id=request.github_run_id,
-            run_attempt=request.github_run_attempt,
-        ) is not None:
-            raise ValueError("replay did not commit")
-        # Durable success is separate from expiring JWT/JTI replay retention.
-        # Do not answer success until the signed completion is fsynced.
         phase = "completion_certificate"
-        journal.record_completed_release(
-            canonical_request, candidate_id,
-            replay_guard=replay_begin.__self__,
+        # Serialize FINISHED and the durable receipt against replay pruning.
+        journal.finish_and_record_completed_release(
+            canonical_request, candidate_id, replay_guard=replay_begin.__self__,
+            jti=request.oidc_jti, run_id=request.github_run_id,
+            run_attempt=request.github_run_attempt,
         )
         return _build_success_response(request_hash)
     except _CONTROL:
