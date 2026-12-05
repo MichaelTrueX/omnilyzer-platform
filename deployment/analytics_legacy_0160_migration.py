@@ -568,17 +568,22 @@ def _apply(document: dict[str, object], before: bytes) -> None:
                         _fail()
                     if os.fstat(oat_fd).st_dev != os.fstat(evidence).st_dev:
                         _fail()
+                    # Complete the route directory durability/identity gate
+                    # BEFORE the publisher can make its final link readable.
+                    # Its own proofs_fd fsync covers certificate publication.
+                    # No later apply gate may return HOLD with an accepted
+                    # single-link certificate still at the authoritative name.
+                    os.fsync(fd)
+                    named = os.stat("executions", dir_fd=fd, follow_symlinks=False)
+                    current = os.fstat(evidence)
+                    if ((named.st_dev, named.st_ino) !=
+                            (current.st_dev, current.st_ino)):
+                        _fail()
                     _publish_root_protected_certificate(
                         oat_fd, evidence, canonical_bytes(document),
                     )
                 finally:
                     os.close(oat_fd)
-                os.fsync(fd)
-                named = os.stat("executions", dir_fd=fd, follow_symlinks=False)
-                current = os.fstat(evidence)
-                if ((named.st_dev, named.st_ino) !=
-                        (current.st_dev, current.st_ino)):
-                    _fail()
             finally:
                 os.close(evidence)
     finally:

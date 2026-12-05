@@ -1,7 +1,11 @@
 # Task14B DEV: durable completion and legacy 0.16.0 recovery
 
-Status: SOURCE ONLY / HARD HOLD. Not installed, dispatched, restarted or used
-on PROD. Original runtime source is immutable 330f3255.
+Status (5 December): signed 0.16.0 DEV baseline and controllers recovered by
+the separately approved be6a0d8 operator, selecting immutable cd3f190. The
+additional fixes below are SOURCE ONLY until separately installed and accepted.
+Task014 0.16.1 has not run with this correction; PROD is untouched. Issue #281
+records current exact heads, owner decisions and native evidence. Older
+installation statements below describe historical review stages.
 
 ## Proven incident
 
@@ -51,6 +55,23 @@ committed FINISHED row (or its legitimate later expiry) and the unchanged
 receipt. CONSUMED, missing/invalid receipt, mismatched binding, source or route
 remain HOLD. A failed reconciliation cannot return success.
 
+A real SQLite COMMIT interruption may also leave a hot DELETE journal.
+After the same full signed-owner/receipt/live-route review, startup uses the
+unchanged shared replay guard's existing custody-checked SQLite transaction
+to recover it before reading status. SQLite interprets/removes its own journal;
+Analytics never deletes or repairs one. This transaction neither consumes nor
+prunes rows and only advances the existing monotonic clock. Journal-free
+restart remains read-only. Invalid journal custody still holds.
+
+The finalizer distinguishes a definitely absent completion from a published
+or unreadable/uncertain receipt. Before-publication failure retains the old
+rollback behavior. After-publication or uncertain failure returns unavailable
+while preserving the switched writer, journal and consumed request for restart
+reconciliation; it must not roll back the writer under an existing receipt.
+Tests execute the coordinator's own begin/finalize on the same real disposable
+guard, including failures before/after COMMIT and before publication. A killed
+SQLite subprocess supplies a real hot journal for the full startup test.
+
 Root legacy migration uses the same descriptor-bound directory/database
 custody, owner/group/mode/single-link, bounded size, integrity and exact schema
 checks as runtime admission, with explicit runtime identities despite running
@@ -58,6 +79,10 @@ as root. It opens the verified database descriptor read-only, holds the
 DELETE-mode read transaction through certificate publication, and rechecks
 path/inode identity before releasing the lock. This does not authorize
 reminting an already issued historical certificate.
+All fallible route-directory fsync/identity gates now precede certificate
+publication. Full CLI/apply tests inject each former final-gate failure and
+verify HOLD plus denial by the real certificate reader. The publisher retains
+its proofs-directory durability barriers and protected two-link failure state.
 
 ## Unique historical gen2 owner OAT bridge
 

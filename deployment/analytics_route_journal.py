@@ -64,6 +64,10 @@ class AnalyticsRouteJournalUnavailable(Exception):
     """One immutable identity or durable route-transition fact is uncertain."""
 
 
+class AnalyticsCompletionPending(AnalyticsRouteJournalUnavailable):
+    """A receipt exists or its publication is uncertain; preserve the route."""
+
+
 def _reject() -> None:
     """Produce no filesystem path, image, signature or user payload in errors."""
     raise AnalyticsRouteJournalUnavailable(_ERROR)
@@ -637,7 +641,24 @@ class AnalyticsRouteJournal:
             self._record_completed_release(canonical_request, container_id,
                                            replay_guard=replay_guard, status=status,
                                            allow_existing=True)
-        replay_guard._mutate(finalize)
+        try:
+            replay_guard._mutate(finalize)
+        except _CONTROL:
+            raise
+        except Exception:
+            # SQLite can roll back COMMIT after the receipt is published.
+            # Never restore the old writer underneath that completion proof.
+            # A failed read is equally uncertain; startup must reverify the
+            # signatures, receipt and live route before metadata reconciliation.
+            try:
+                published = self.read_completed_release(request_hash) is not None
+            except _CONTROL:
+                raise
+            except Exception:
+                published = True
+            if published:
+                raise AnalyticsCompletionPending(_ERROR) from None
+            raise
 
     def reconcile_completed_release(self, canonical_request: bytes, container_id: str,
                                     *, replay_guard: object) -> None:
