@@ -19,7 +19,8 @@ import unittest
 from unittest.mock import patch
 
 from deployment.analytics_direct_admission import (
-    APPROVAL_NAMESPACE, DEV_NAMESPACE, OWNER, DEV, SignedAnalyticsAdmission,
+    APPROVAL_NAMESPACE, DEV_APPROVAL_NAMESPACE, DEV_NAMESPACE, DEV_POLICY, OWNER, DEV,
+    SignedAnalyticsAdmission,
 )
 from deployment.analytics_direct_compose import (
     AnalyticsProdCompose, DOCKER, IMAGE_PREFIX, PROJECT, SERVICE,
@@ -237,7 +238,7 @@ class AnalyticsDirectReleaseTest(unittest.TestCase):
             adapter = SignedAnalyticsAdmission(
                 lambda: fake.evidence, review_rollback=lambda: rollback,
                 approval=raw_approval, approval_signature=request_signature,
-                owner_signers=owner_signers, dev_receipt=raw_dev,
+                target_signers=owner_signers, dev_receipt=raw_dev,
                 dev_signature=dev_signature, dev_signers=dev_signers,
             )
             return release_analytics(
@@ -245,7 +246,7 @@ class AnalyticsDirectReleaseTest(unittest.TestCase):
                 admission=adapter, runtime=self.runtime, deployment_enabled=True,
             )
 
-        with self.assertRaisesRegex(DirectReleaseHold, "signature did not verify"):
+        with self.assertRaisesRegex(DirectReleaseHold, "signer authority differs"):
             run(request.replace(b'"prod"', b'"dev"'), dev)
         with self.assertRaisesRegex(DirectReleaseHold, "signature did not verify"):
             run(request, dev.replace(digest("b").encode(), digest("c").encode()))
@@ -253,6 +254,22 @@ class AnalyticsDirectReleaseTest(unittest.TestCase):
             run(request, dev, fake.evidence)
         self.assertEqual(self.docker.switches, [])
         self.assertEqual(run(request, dev).verified_digest, digest("b"))
+
+
+        dev_go, dev_go_signature, dev_policy_signers = sign(
+            "dev-policy", DEV_POLICY, DEV_APPROVAL_NAMESPACE, {
+                **json.loads(request), "stage": "dev", "dev_evidence_sha256": None,
+            },
+        )
+        dev_admission = SignedAnalyticsAdmission(
+            lambda: fake.evidence, review_rollback=lambda: prior,
+            approval=dev_go, approval_signature=dev_go_signature,
+            target_signers=dev_policy_signers,
+        )
+        verified, dev_approval, receipt = dev_admission.verify(hashlib.sha256(dev_go).hexdigest())
+        self.assertEqual(dev_approval.stage, "dev")
+        self.assertEqual(verified, fake.evidence)
+        self.assertIsNone(receipt)
 
 
     def test_dev_approval_cannot_reach_the_prod_runtime(self):

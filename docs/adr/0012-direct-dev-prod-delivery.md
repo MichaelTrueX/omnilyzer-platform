@@ -103,8 +103,8 @@ a separate signed application-only target approval, and signed DEV functional
 evidence for the identical PROD artifact. The approval binds the current
 rollback digest and its original Task013 evidence. It expires within fifteen
 minutes. The installed reviewer must also attest that the rollback release
-was previously accepted on that host. Each deployment requires its own
-target approval.
+was previously accepted on that host. The protected DEV policy can approve
+a DEV target automatically. The owner has one explicit PROD decision.
 
 The disabled [PROD Compose adapter](../../deployment/analytics_direct_compose.py)
 uses the existing isolated, rootless Analytics profile and two locally

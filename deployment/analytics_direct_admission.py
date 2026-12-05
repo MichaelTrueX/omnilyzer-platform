@@ -24,9 +24,11 @@ from .promotion import ANALYTICS_REPOSITORY
 
 
 APPROVAL_NAMESPACE = "omnilyzer-analytics-direct-target-v1"
+DEV_APPROVAL_NAMESPACE = "omnilyzer-analytics-direct-dev-target-v1"
 DEV_NAMESPACE = "omnilyzer-analytics-direct-dev-v1"
 OWNER = "MichaelTrueX"
 DEV = "omnilyzer-analytics-dev"
+DEV_POLICY = "omnilyzer-analytics-dev-policy"
 _LIMIT = 8192
 
 
@@ -86,7 +88,7 @@ class SignedAnalyticsAdmission:
     def __init__(
         self, review_task013: Callable[[], AnalyticsSignedEvidenceReview], *,
         review_rollback: Callable[[], AnalyticsSignedEvidenceReview],
-        approval: bytes, approval_signature: bytes, owner_signers: bytes,
+        approval: bytes, approval_signature: bytes, target_signers: bytes,
         dev_receipt: bytes = b"", dev_signature: bytes = b"", dev_signers: bytes = b"",
     ) -> None:
         """Keep signer bytes and signed inputs in memory until verification."""
@@ -94,7 +96,7 @@ class SignedAnalyticsAdmission:
         self._review_rollback = review_rollback
         self._approval = approval
         self._approval_signature = approval_signature
-        self._owner_signers = owner_signers
+        self._target_signers = target_signers
         self._dev_receipt = dev_receipt
         self._dev_signature = dev_signature
         self._dev_signers = dev_signers
@@ -114,9 +116,15 @@ class SignedAnalyticsAdmission:
             or signed.pop("scope") != "analytics-application-only-rollback-compatible-v1"
         ):
             raise DirectReleaseHold("target approval is not the application-only release")
+        if signed["stage"] == "prod":
+            namespace, identity = APPROVAL_NAMESPACE, OWNER
+        elif signed["stage"] == "dev":
+            namespace, identity = DEV_APPROVAL_NAMESPACE, DEV_POLICY
+        else:
+            raise DirectReleaseHold("unsupported Analytics release stage")
         _verify_signature(
-            self._approval, self._approval_signature, self._owner_signers,
-            namespace=APPROVAL_NAMESPACE, identity=OWNER,
+            self._approval, self._approval_signature, self._target_signers,
+            namespace=namespace, identity=identity,
         )
         reviewed = self._review_task013()
         if (
