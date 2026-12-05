@@ -62,6 +62,15 @@ changed bytes implicitly. No existing source generation is patched in place.
   PASS. Injected error AFTER real new UID991 admission restores actual old
   files and REAL old UID991 admission PASS. PID1 controls/manager selection
   are explicitly simulated; no host file/controller/replay mutation or dispatch.
+- Affected stack on actual unprivileged DEV: **94/94 PASS**, including stage,
+  cutover, baseline recovery, split-source preflight and bootstrap modules.
+  The first run exposed a stale historical PRE-install fixture: it assumed
+  installed baa5/operator paths absent even after completed staging. Only the
+  unit fixture now simulates those two absences; an explicit existing-path
+  negative proves the unchanged production gate still rejects either path.
+- Local repository-quality **945 files PASS**; all three pushed exact heads
+  receive available free repository-quality checks. A skipped external review
+  supplies no approval.
 - Codex authored these corrections and supplies developer evidence, not
   independent approval. No purchased/paid review is requested. Preserve any
   qualified independent exact-head verdict and the owner's formally bounded
