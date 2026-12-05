@@ -29,6 +29,7 @@ import fcntl
 import hashlib
 import ipaddress
 import json
+import logging
 import os
 import re
 import stat
@@ -276,6 +277,8 @@ def _rename_completed_receipt_exclusive(
             directory_fd, pending.encode('ascii'),
             directory_fd, final_name.encode('ascii'), 1,
         ) != 0:
+            logging.getLogger(__name__).warning(
+                "completion receipt exclusive rename failed errno=%d", ctypes.get_errno())
             _reject()
     except _CONTROL:
         raise
@@ -578,6 +581,44 @@ class AnalyticsRouteJournal:
     # Section: durable, post-replay completed-release evidence.
     # A completed request's short-lived OIDC JTI may legitimately be removed
     # from SQLite long before its signed Analytics image is retired.
+    def finish_and_record_completed_release(
+        self, canonical_request: bytes, container_id: str, *, replay_guard: object,
+        jti: str, run_id: int, run_attempt: int,
+    ) -> None:
+        """Serialize replay finalization and receipt publication with pruning.
+
+        SQLite's writer lock prevents any consume from pruning this execution
+        until after publication and commit. A crash before commit retains the
+        executing state, which restart reconciliation refuses even if the file
+        was already published. This never extends the authorization lifetime.
+        """
+        from .replay_sqlite import SQLiteReplayGuard, _binding
+        from .identity import ReplayError
+        if type(replay_guard) is not SQLiteReplayGuard or type(canonical_request) is not bytes:
+            _reject()
+        request_hash = hashlib.sha256(canonical_request).hexdigest()
+        binding = _binding(jti, expires_at=None, request_hash=request_hash,
+                           run_id=run_id, run_attempt=run_attempt)
+
+        def finalize(connection, effective_time):
+            cursor = connection.execute(
+                "UPDATE consumptions SET status = 'finished' "
+                "WHERE jti = ? AND executor_request_sha256 = ? "
+                "AND github_run_id = ? AND github_run_attempt = ? AND status = 'executing'",
+                (binding.jti, binding.request_hash, binding.run_id, binding.run_attempt),
+            )
+            if cursor.rowcount != 1:
+                raise ReplayError("replay request is not accepted")
+            def status():
+                rows = connection.execute(
+                    "SELECT status FROM consumptions WHERE executor_request_sha256 = ? LIMIT 2",
+                    (request_hash,),
+                ).fetchall()
+                return rows[0][0] if len(rows) == 1 else None
+            self._record_completed_release(canonical_request, container_id,
+                                           replay_guard=replay_guard, status=status)
+        replay_guard._mutate(finalize)
+
     def record_completed_release(
         self, canonical_request: bytes, container_id: str, *, replay_guard: object,
     ) -> None:
@@ -587,8 +628,15 @@ class AnalyticsRouteJournal:
         reverify both owner signatures, immutable image and live private route.
         The replay clock remains intentionally bounded and unchanged.
         """
-        from .replay_sqlite import SQLiteReplayGuard
         from .analytics_executor import _read_analytics_execution_status
+        request_hash = hashlib.sha256(canonical_request).hexdigest() if type(canonical_request) is bytes else ""
+        return self._record_completed_release(
+            canonical_request, container_id, replay_guard=replay_guard,
+            status=lambda: _read_analytics_execution_status(replay_guard, request_hash),
+        )
+
+    def _record_completed_release(self, canonical_request, container_id, *, replay_guard, status):
+        from .replay_sqlite import SQLiteReplayGuard
         try:
             if (type(canonical_request) is not bytes
                     or type(container_id) is not str
@@ -608,8 +656,7 @@ class AnalyticsRouteJournal:
                 or route.get('next_container_id') != container_id
                 or proof['canonical_request'] != canonical_request
                 or proof['container_id'] != container_id
-                or _read_analytics_execution_status(replay_guard, request_hash)
-                    != 'finished'
+                or status() != 'finished'
             ):
                 _reject()
             payload = canonical_bytes({
@@ -623,11 +670,12 @@ class AnalyticsRouteJournal:
             with self.exclusive():
                 if (self.read() != route
                         or self.read_execution(request_hash) != proof
-                        or _read_analytics_execution_status(replay_guard, request_hash)
-                            != 'finished'):
+                        or status() != 'finished'):
                     _reject()
                 directory = object.__getattribute__(self, '_locked_fd')
                 proofs = self._open_executions(directory)
+                pending_identity = None
+                published = False
                 try:
                     name = 'completion-' + request_hash + '.json'
                     # Do not expose a final receipt until its full payload
@@ -641,6 +689,7 @@ class AnalyticsRouteJournal:
                     )
                     try:
                         st = os.fstat(fd)
+                        pending_identity = (st.st_dev, st.st_ino)
                         if (st.st_uid != object.__getattribute__(self, '_uid')
                                 or st.st_gid != object.__getattribute__(self, '_gid')
                                 or st.st_nlink != 1
@@ -655,10 +704,22 @@ class AnalyticsRouteJournal:
                     # after the payload is durable. A power loss cannot
                     # expose a two-link final receipt with no safe retry.
                     _rename_completed_receipt_exclusive(proofs, pending, name)
+                    published = True
                     os.fsync(proofs)
                     os.fsync(directory)
                 finally:
-                    os.close(proofs)
+                    try:
+                        if not published and pending_identity is not None:
+                            try:
+                                st = os.stat(pending, dir_fd=proofs, follow_symlinks=False)
+                                if (st.st_dev, st.st_ino) != pending_identity:
+                                    _reject()
+                                os.unlink(pending, dir_fd=proofs)
+                                os.fsync(proofs)
+                            except FileNotFoundError:
+                                pass
+                    finally:
+                        os.close(proofs)
                 if self.read_completed_release(request_hash) != {
                     'schema_version': 1,
                     'kind': 'ordinary_signed_release_finished',
@@ -738,6 +799,12 @@ class AnalyticsRouteJournal:
                     or _SHA.fullmatch(data['image'][len(_IMAGE_PREFIX):]) is None
                     or canonical_bytes(data) != payload):
                 _reject()
+            # A visible rename may have survived a process crash without its
+            # directory entry reaching stable storage. Establish the same
+            # durability barrier before allowing restart acceptance.
+            os.fsync(fd)
+            os.fsync(proofs)
+            os.fsync(directory)
             return data
         except _CONTROL:
             raise

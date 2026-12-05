@@ -282,16 +282,33 @@ assert v.active_image=={LEGACY_IMAGE!r}
 assert v.active_container_id=={LEGACY_GREEN!r}
 print('M05_LEGACY_UID991_ACTIVE_IMAGE_ROUTE_PASS')
 """
-    proc=subprocess.run(
-        ["/usr/bin/setpriv", "--reuid","991","--regid","991","--groups","992",
-         "--no-new-privs", _PYTHON,"-I","-B","-c",script],
-        env={"PATH":"/usr/bin:/bin","LANG":"C.UTF-8","HOME":"/nonexistent",
-             "ANALYTICS_REVIEWED_SUPERVISOR_V2":"1"},
-        stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True,timeout=35,
-        check=False,
-    )
-    if proc.returncode != 0 or proc.stdout.strip() != "M05_LEGACY_UID991_ACTIVE_IMAGE_ROUTE_PASS":
-        _fail()
+    # Do not copy untrusted subprocess output to the journal or terminal.
+    # Anonymous memory-backed output avoids writing files during preflight.
+    with os.fdopen(os.memfd_create("m05-probe-diagnostic", os.MFD_CLOEXEC), "w+b") as diagnostic:
+        proc=subprocess.run(
+            ["/usr/bin/setpriv", "--reuid","991","--regid","991","--groups","992",
+             "--no-new-privs", _PYTHON,"-I","-B","-c",script],
+            env={"PATH":"/usr/bin:/bin","LANG":"C.UTF-8","HOME":"/nonexistent",
+                 "ANALYTICS_REVIEWED_SUPERVISOR_V2":"1"},
+            stdout=subprocess.PIPE,stderr=diagnostic,text=True,timeout=35,
+            check=False,
+        )
+        if proc.returncode != 0 or proc.stdout.strip() != "M05_LEGACY_UID991_ACTIVE_IMAGE_ROUTE_PASS":
+            diagnostic.seek(0)
+            sample = diagnostic.read(4096)
+            stderr_present = bool(sample)
+            # Never echo child-controlled text. Report only an allowlisted
+            # exception class marker from the bounded sample.
+            categories = (b"PermissionError", b"FileNotFoundError", b"TimeoutError",
+                          b"OSError", b"ValueError", b"AssertionError")
+            category = next((name.decode("ascii") for name in categories
+                             if name + b":" in sample), "unknown")
+            if os.getuid() == 0 and os.geteuid() == 0:
+                print("M05_ROOT_DIAGNOSTIC operation=uid991_route_probe "
+                      f"returncode={proc.returncode} stderr_present={int(stderr_present)} "
+                      f"category={category}",
+                      file=sys.stderr, flush=True)
+            _fail()
 
 
 def _require_same_certificate_filesystem() -> None:
@@ -524,17 +541,20 @@ def main() -> int:
             or len(sys.argv[2]) != 40
             or any(c not in _HEX for c in sys.argv[2])):
         return 2
+    operation = "operator_validation"
     try:
         # Never run a writable operator from an untrusted user-owned script.
         if sys.argv[1] == "--apply":
             if _review_root_installed_operator_path(__file__,sys.argv[2]) != \
                     _ROOT_INSTALL_BASE / ("analytics-app-release-" + sys.argv[2]):
                 _fail()
+        operation = "preflight"
         document,before=_preflight()
         print("M05_HISTORIC_ROOT_FINAL_AND_OAT_CERTIFICATE_PASS",flush=True)
         print("M05_UID991_SIGNED_ACTIVE0160_ROUTE_PASS",flush=True)
         print("M05_OLD_REPLAY_ABSENT_OR_FINISHED_NEW_RUN_CONSUMED_PASS",flush=True)
         if sys.argv[1] == "--apply":
+            operation = "apply"
             _apply(document,before)
             print("M05_LEGACY_ROOT_0440_COMPLETION_CERTIFICATE_CREATED",flush=True)
         else:
@@ -543,7 +563,10 @@ def main() -> int:
         return 0
     except _CONTROL:
         raise
-    except Exception:
+    except Exception as error:
+        if os.getuid() == 0 and os.geteuid() == 0:
+            category = type(error).__name__ if type(error).__module__ in ("builtins", "sqlite3") else "OtherError"
+            print(f"M05_ROOT_DIAGNOSTIC operation={operation} category={category}", file=sys.stderr, flush=True)
         print("M05_LEGACY_ATTESTATION_HOLD",flush=True)
         return 3
 

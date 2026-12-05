@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import json
 import base64
+import ctypes
+import errno
 import hashlib
 import os
 from pathlib import Path
@@ -75,6 +77,22 @@ class ExclusiveReceiptRenameTests(unittest.TestCase):
             with self.assertRaises(AnalyticsRouteJournalUnavailable):
                 _rename_completed_receipt_exclusive(fd, pending, final)
             self.assertEqual((root / final).read_bytes(), b"first exact receipt")
+
+    def test_rename_failure_logs_only_sanitized_errno(self):
+        from deployment.analytics_route_journal import _rename_completed_receipt_exclusive
+        class Rename:
+            def __call__(self, *args):
+                ctypes.set_errno(errno.EOPNOTSUPP)
+                return -1
+        class Library:
+            renameat2 = Rename()
+        with (patch("deployment.analytics_route_journal.ctypes.CDLL", return_value=Library()),
+              self.assertLogs("deployment.analytics_route_journal", level="WARNING") as logs,
+              self.assertRaises(AnalyticsRouteJournalUnavailable) as error):
+            _rename_completed_receipt_exclusive(4, ".completion-secret.pending", "completion-secret.json")
+        self.assertIn(f"errno={errno.EOPNOTSUPP}", logs.output[0])
+        self.assertNotIn("secret", logs.output[0])
+        self.assertNotIn("secret", str(error.exception))
 
 class AnalyticsRouteJournalTests(unittest.TestCase):
     """Use real kernel file permissions, fsync, rename and readback."""
