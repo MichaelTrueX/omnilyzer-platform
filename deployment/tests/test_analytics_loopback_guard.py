@@ -258,6 +258,191 @@ class SuccessorSupervisorReadOnlyTests(unittest.TestCase):
         ), patch.object(self.service.sys, "stderr"):
             self.assertEqual(self.service.main(), 1)
 
+    def _ordinary_record(self, phase):
+        """A later signed green-to-blue generation must not depend on 0.15.0."""
+        record = self._record(phase)
+        record.update(generation=3, previous_slot="green", next_slot="blue",
+                      previous_image=self.candidate_image,
+                      previous_container_id=self.candidate_id,
+                      previous_ip=self.candidate_ip,
+                      next_image=guard._IMAGE,
+                      next_container_id=self.original_id,
+                      next_ip=self.old["childIP"])
+        return record
+
+    def _ordinary_identity(self, slot, image, identifier):
+        """Check both exact slot identities and independently observed IPs."""
+        if (slot, image, identifier) == ("blue", guard._IMAGE, self.original_id):
+            return self.old["childIP"]
+        return self._verified_green(slot, image, identifier)
+
+    def test_ordinary_alternating_slots_preserve_all_transition_route_bounds(self):
+        """Ordinary schema4 handles next-blue with no blue-only identity call."""
+        probe = dict(self.old, parentPort=3142)
+        stages = (
+            ("prepared", [self.canary, self.current]),
+            ("prepared", [self.canary, self.current, probe]),
+            ("candidate_ready", [self.canary, self.current, probe]),
+            ("candidate_ready", [self.canary, probe]),
+            ("candidate_ready", [self.canary, self.old, probe]),
+            ("candidate_ready", [self.canary, self.old]),
+            ("switched", [self.canary, self.old]),
+            ("rollback_pending", [self.canary, self.old]),
+            ("rollback_pending", [self.canary]),
+            ("rollback_pending", [self.canary, self.current]),
+            ("restored", [self.canary, self.current]),
+        )
+        with patch.object(guard, "_verified_slot", side_effect=self._ordinary_identity), \
+                patch.object(guard, "_container_state", side_effect=AssertionError("legacy blue")):
+            for phase, routes in stages:
+                with self.subTest(phase=phase, routes=routes):
+                    self.journal.read.return_value = self._ordinary_record(phase)
+                    self.rules = routes
+                    self.assertEqual(self.service._snapshot(
+                        guard, self.journal, "", ordinary=True), phase)
+
+    def test_ordinary_terminal_writer_survives_dormant_retirement(self):
+        """Retiring dormant blue cannot interrupt the committed signed green."""
+        record = self._record("switched")
+        record["generation"] = 2
+        self.journal.read.return_value = record
+        self.rules = [self.canary, self.current]
+        with patch.object(guard, "_identity", side_effect=AssertionError("retired")), \
+                patch.object(guard, "_container_state", side_effect=AssertionError("retired")), \
+                patch.object(guard, "_api", side_effect=AssertionError("mutation")), \
+                patch.object(self.service.time, "sleep", side_effect=self.service._Stop):
+            with self.assertRaises(self.service._Stop):
+                self.service._serve(guard, self.journal, ordinary=True)
+        guard._verified_slot.assert_called_once_with(
+            "green", self.candidate_image, self.candidate_id)
+
+    def test_ordinary_never_restores_missing_or_unrecognized_routes(self):
+        """Boot route loss, endpoint drift and missing evidence remain HOLD."""
+        with patch.object(guard, "_api", side_effect=AssertionError("mutation")):
+            for phase in ("prepared", "candidate_ready", "switched", "restored"):
+                record = self._ordinary_record(phase)
+                self.journal.read.return_value = record
+                for routes in ([self.canary], [self.canary, self.probe],
+                               [self.canary, self.old, self.old],
+                               [dict(self.canary, parentIP="0.0.0.0"), self.old]):
+                    self.rules = routes
+                    with self.subTest(phase=phase, routes=routes), \
+                            patch.object(guard, "_verified_slot", side_effect=self._ordinary_identity):
+                        with self.assertRaises(ValueError):
+                            self.service._snapshot(guard, self.journal, "", startup=True, ordinary=True)
+            self.rules = [self.canary, self.current]
+            for record in (None, {**self._ordinary_record("switched"), "generation": 1}):
+                self.journal.read.return_value = record
+                with self.assertRaises(ValueError):
+                    self.service._snapshot(guard, self.journal, "", startup=True, ordinary=True)
+            record = self._record("switched")
+            record.update(generation=2, next_ip="172.20.0.99")
+            self.journal.read.return_value = record
+            with self.assertRaises(ValueError):
+                self.service._snapshot(guard, self.journal, "", ordinary=True)
+            record["next_ip"] = self.candidate_ip
+            with patch.object(guard, "_http_ready", side_effect=ValueError("unhealthy")):
+                with self.assertRaises(ValueError):
+                    self.service._snapshot(guard, self.journal, "", ordinary=True)
+
+
+class SuccessorSupervisorSourceSelectionTests(unittest.TestCase):
+    """Root configuration selects a closed source path, never request input."""
+
+    def test_only_explicit_generation_three_or_four_can_select_code(self):
+        import json
+        from deployment import analytics_loopback_successor_supervisor as service
+        commit = "a" * 40
+        for generation, key in ((3, "owner_authorized_first_successor"),
+                                (4, "owner_authorized_ordinary_successor")):
+            config = {"schema_version": generation, "reviewed_installed_commit": commit, key: True}
+            expected = service._ROOT if generation == 3 else service._ROOT.parent / ("analytics-app-release-" + commit)
+            self.assertEqual(service._select_source(json.dumps(config).encode()),
+                             (expected, commit, generation == 4))
+            for tamper in ({key: False}, {key: 1}, {"schema_version": True},
+                           {"schema_version": 2}, {"reviewed_installed_commit": "../" + commit},
+                           {"reviewed_installed_commit": "0" * 40},
+                           {"owner_authorized_first_successor": True, "owner_authorized_ordinary_successor": True}):
+                with self.subTest(generation=generation, tamper=tamper):
+                    with self.assertRaises(ValueError):
+                        service._select_source(json.dumps({**config, **tamper}).encode())
+        for raw in (b"[]", b"{}", b" " * 4097,
+                    b'{"schema_version":3,"schema_version":4}',
+                    b'{"schema_version":NaN}'):
+            with self.subTest(raw=raw[:50]), self.assertRaises(ValueError):
+                service._select_source(raw)
+
+    def test_wrong_principal_cannot_even_read_source_selection(self):
+        from deployment import analytics_loopback_successor_supervisor as service
+        with patch.object(service.os, "getuid", return_value=1005), \
+                patch.object(service, "_read_source_selection") as read:
+            with self.assertRaises(ValueError):
+                service._root_approved_sources()
+            read.assert_not_called()
+
+    def test_selector_fd_metadata_and_readback_fail_closed(self):
+        """Deny links, changed bytes or metadata before any product import."""
+        import json
+        import stat
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from deployment import analytics_loopback_successor_supervisor as service
+        raw = json.dumps({"schema_version": 4, "reviewed_installed_commit": "a" * 40,
+                          "owner_authorized_ordinary_successor": True}).encode()
+        values = dict(st_dev=1, st_ino=2, st_uid=0, st_gid=991,
+                      st_mode=stat.S_IFREG | 0o640, st_nlink=1,
+                      st_size=len(raw), st_mtime_ns=3, st_ctime_ns=4)
+        directory = Mock()
+        directory.lstat.return_value = SimpleNamespace(st_mode=stat.S_IFDIR | 0o750, st_uid=0)
+        config = Mock(parents=(directory,))
+        for change in ({}, {"st_uid": 1005}, {"st_gid": 990}, {"st_nlink": 2},
+                       {"st_mode": stat.S_IFLNK | 0o640}, {"st_mode": stat.S_IFREG | 0o660},
+                       {"st_size": 4097}, {"st_size": 0}):
+            meta = SimpleNamespace(**{**values, **change})
+            config.lstat.return_value = meta
+            with self.subTest(change=change), patch.object(service, "_CONFIG", config), \
+                    patch.object(service.os, "open", return_value=17) as opened, \
+                    patch.object(service.os, "fstat", return_value=meta), \
+                    patch.object(service.os, "read", side_effect=[raw, b""]), \
+                    patch.object(service.os, "close") as closed:
+                if change:
+                    with self.assertRaises(ValueError):
+                        service._read_source_selection()
+                else:
+                    self.assertTrue(service._read_source_selection()[2])
+                self.assertEqual(opened.call_args.args[1],
+                                 os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK)
+                closed.assert_called_once_with(17)
+        meta = SimpleNamespace(**values)
+        config.lstat.return_value = SimpleNamespace(**{**values, "st_ino": 99})
+        with patch.object(service, "_CONFIG", config), \
+                patch.object(service.os, "open", return_value=17), \
+                patch.object(service.os, "fstat", return_value=meta), \
+                patch.object(service.os, "read", side_effect=[raw, b""]), \
+                patch.object(service.os, "close") as closed:
+            with self.assertRaises(ValueError):
+                service._read_source_selection()
+            closed.assert_called_once_with(17)
+        directory.lstat.return_value = SimpleNamespace(st_mode=stat.S_IFDIR | 0o770, st_uid=0)
+        with patch.object(service, "_CONFIG", config), patch.object(service.os, "open") as opened:
+            with self.assertRaises(ValueError):
+                service._read_source_selection()
+            opened.assert_not_called()
+
+    def test_already_imported_product_modules_cannot_shadow_selected_source(self):
+        """A long-lived interpreter must not mix candidate and ordinary code."""
+        import stat
+        from types import SimpleNamespace
+        from deployment import analytics_loopback_successor_supervisor as service
+        with patch.multiple(service.os, getuid=lambda: 991, geteuid=lambda: 991,
+                            getgid=lambda: 991, getegid=lambda: 991), \
+                patch.dict(service.os.environ, {service._SUCCESSOR_SCOPE: "1"}), \
+                patch.object(service, "_read_source_selection", return_value=(service._ROOT, "a" * 40, False)), \
+                patch.object(Path, "lstat", return_value=SimpleNamespace(
+                    st_mode=stat.S_IFDIR | 0o755, st_uid=0, st_gid=0)):
+            with self.assertRaisesRegex(ValueError, "module search authority"):
+                service._root_approved_sources()
+
 # Section 1: Complete synthetic Docker and RootlessKit authority fixtures.
 CID = "a" * 64
 CANARY = {"id": 1, "spec": dict(guard._CANARY)}
