@@ -21,11 +21,15 @@ starts, publishes, signs, deploys, or opens a public Analytics service.
 """
 from __future__ import annotations
 
-from contextlib import ExitStack
+from contextlib import ExitStack, closing
 from dataclasses import replace
 from io import StringIO
 import hashlib
 import os
+import stat
+import subprocess
+import sys
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 import tempfile
@@ -36,6 +40,7 @@ from deployment.analytics_execution import parse_analytics_successor_request
 from deployment.tests.test_replay_sqlite import ReplayTestCase, HASH_A, NOW
 from deployment.replay_sqlite import DATABASE_MODE
 from deployment.analytics_executor import _read_analytics_execution_status
+from deployment.analytics_executor import _recover_analytics_completion_replay as _REAL_RECOVER_REPLAY
 from deployment.analytics_executor import (
     AnalyticsPrivilegedExecutor, _execute_reviewed_first_successor_transaction,
 )
@@ -59,6 +64,14 @@ from deployment.tests.test_analytics_successor_candidate_operation import (
 )
 from deployment.tests.test_identity import NOW, WORKFLOW_SHA
 from deployment.policy import canonical_bytes
+
+# Keep the real storage boundary available while the coordinator fixture
+# substitutes Docker and live routes at the class boundary.
+_REAL_FINALIZER = AnalyticsRouteJournal.finish_and_record_completed_release
+_REAL_JOURNAL_READ = AnalyticsRouteJournal.read
+_REAL_JOURNAL_EXCLUSIVE = AnalyticsRouteJournal.exclusive
+_REAL_RECORD_EXECUTION = AnalyticsRouteJournal.record_execution
+_REAL_RECONCILE_COMPLETION = AnalyticsRouteJournal.reconcile_completed_release
 
 GREEN_ID = "b" * 64
 BLUE_ID = "a" * 64
@@ -830,6 +843,10 @@ class OrdinarySuccessorTransactionTests(unittest.TestCase):
             AnalyticsRouteJournal, "record_execution",
             side_effect=self.record_execution,
         ))
+        self.completion = self.stack.enter_context(patch.object(
+            AnalyticsRouteJournal, "finish_and_record_completed_release",
+            side_effect=self.finish_and_record_completed_release,
+        ))
         self.stop = self.stack.enter_context(patch.object(
             AnalyticsSuccessorCandidateOperation, "rollback_staged_successor",
             side_effect=self.stop_candidate,
@@ -867,6 +884,7 @@ class OrdinarySuccessorTransactionTests(unittest.TestCase):
         if self.phase in ("prepared", "candidate_ready", "switched", "restored"):
             return {
                 **self.current, "phase": self.phase,
+                "generation": self.current["generation"] + 1,
                 "request_sha256": self.hash,
                 "previous_slot": "green", "previous_image": self.old.active_image,
                 "previous_container_id": self.old.active_container_id,
@@ -901,7 +919,11 @@ class OrdinarySuccessorTransactionTests(unittest.TestCase):
         self.assertEqual(self.phase, "slot_empty")
         self.assertIs(request, self.request)
         self.assertIs(journal, self.journal)
-        self.assertEqual(self.replay.events, ["begin"])
+        guard = object.__getattribute__(self.executor, "_replay")[0].__self__
+        if type(guard) is ConsumedReplay:
+            self.assertEqual(guard.events, ["begin"])
+        else:
+            self.assertEqual(_read_analytics_execution_status(guard, self.hash), "executing")
         self.events.append("stage_signed_blue")
         if self.failure == "stage":
             raise RuntimeError("synthetic private image unavailable")
@@ -967,6 +989,21 @@ class OrdinarySuccessorTransactionTests(unittest.TestCase):
             raise RuntimeError("synthetic journal disk loss")
         return None
 
+    def finish_and_record_completed_release(self, raw, container_id, *, replay_guard, jti, run_id, run_attempt):
+        replay_guard.finish_execution(jti, request_hash=self.hash, run_id=run_id, run_attempt=run_attempt)
+        return self.record_completed_release(raw, container_id, replay_guard=replay_guard)
+
+    def record_completed_release(self, raw, container_id, *, replay_guard):
+        self.assertEqual(raw, self.raw)
+        self.assertEqual(container_id, self.new_id)
+        self.assertIs(replay_guard, self.replay)
+        self.assertEqual(self.phase, "switched")
+        # Finishing replay must precede *entry* to the durable completion
+        # callback, not merely appear somewhere in the final event lists.
+        self.assertEqual(self.replay.events, ["begin", "finish"])
+        self.events.append("fsync_completion")
+        return None
+
     def stop_candidate(self, request, identifier):
         """Stop only the exact verified next ID AFTER old green restored."""
         self.assertEqual(self.phase, "restored")
@@ -997,10 +1034,109 @@ class OrdinarySuccessorTransactionTests(unittest.TestCase):
             "fsync_retirement", "remove_exact_stopped_blue",
             "stage_signed_blue", "fsync_prepared", "3142_ready",
             "3141_switch", "verify_committed", "fsync_execution",
+            "fsync_completion",
         ])
         self.signed.assert_called_once()
+
+    def test_coordinator_invokes_real_finalizer_with_generation_two(self):
+        self.check_real_finalizer()
+
+    def test_coordinator_commit_failure_preserves_published_signed_writer(self):
+        self.check_real_finalizer(failure="commit")
+
+    def test_coordinator_lost_commit_ack_preserves_finished_signed_writer(self):
+        self.check_real_finalizer(failure="commit-after")
+
+    def test_coordinator_publication_failure_still_rolls_back(self):
+        self.check_real_finalizer(failure="publish")
+
+    def check_real_finalizer(self, *, failure=None):
+        """Coordinator begins/finalizes the SAME real disposable SQLite guard."""
+        from deployment.replay_sqlite import SQLiteReplayGuard
+        from deployment.tests.test_analytics_route_journal import approval
+        with tempfile.TemporaryDirectory() as root:
+            uid, gid = os.stat(root).st_uid, os.stat(root).st_gid
+            replay_dir, route_dir = Path(root) / "replay", Path(root) / "route"
+            replay_dir.mkdir(mode=0o2770)
+            replay_dir.chmod(0o2770)
+            route_dir.mkdir(mode=0o700)
+            real_guard = SQLiteReplayGuard(
+                replay_dir / "replay.sqlite3", expected_directory_uid=uid,
+                expected_directory_gid=gid, current_time=lambda: NOW,
+            )
+            real_guard.initialize()
+            binding = dict(request_hash=self.hash, run_id=self.request.github_run_id,
+                           run_attempt=self.request.github_run_attempt)
+            real_guard.consume(self.request.oidc_jti, expires_at=NOW + 100, **binding)
+            object.__setattr__(self.executor, "_replay",
+                (real_guard.begin_execution, real_guard.finish_execution))
+            journal = AnalyticsRouteJournal(str(route_dir), expected_uid=uid,
+                                            expected_gid=gid)
+            def finish(raw, container_id, **kwargs):
+                self.assertEqual(self.journal_read()["generation"], 2)
+                with (patch.object(AnalyticsRouteJournal, "read", _REAL_JOURNAL_READ),
+                      patch.object(AnalyticsRouteJournal, "exclusive", _REAL_JOURNAL_EXCLUSIVE),
+                      patch("deployment.analytics_route_journal.os.getuid", return_value=uid),
+                      patch("deployment.analytics_route_journal.os.getgid", return_value=gid)):
+                    first = journal.begin(**approval(next_image=self.old.active_image,
+                        next_container_id=self.old.active_container_id,
+                        next_ip=self.old.active_child_ip))
+                    journal.finish(journal.finish(first, phase="candidate_ready"), phase="switched")
+                    next_record = journal.begin(**approval(
+                        request_sha256=self.hash, previous_slot="green",
+                        previous_image=self.old.active_image,
+                        previous_container_id=self.old.active_container_id,
+                        previous_ip=self.old.active_child_ip, next_slot="blue",
+                        next_image=self.request.exact_image_reference,
+                        next_container_id=container_id, next_ip=self.new_ip))
+                    journal.finish(journal.finish(next_record, phase="candidate_ready"), phase="switched")
+                    _REAL_RECORD_EXECUTION(journal, raw, container_id)
+                    self.assertIs(kwargs['replay_guard'], real_guard)
+                    from deployment.tests.test_replay_sqlite import ConnectionProxy
+                    with ExitStack() as failing:
+                        if failure in ("commit", "commit-after"):
+                            connect = real_guard._connect
+                            class CommitFailure(ConnectionProxy):
+                                def execute(proxy, sql, parameters=()):
+                                    if sql == "COMMIT":
+                                        if failure == "commit-after":
+                                            proxy.connection.execute(sql, parameters)
+                                        raise OSError("injected COMMIT acknowledgement failure")
+                                    return proxy.connection.execute(sql, parameters)
+                            failing.enter_context(patch.object(real_guard, "_connect",
+                                side_effect=lambda fd: CommitFailure(connect(fd))))
+                        if failure == "publish":
+                            failing.enter_context(patch(
+                                "deployment.analytics_route_journal._rename_completed_receipt_exclusive",
+                                side_effect=OSError("injected before publication")))
+                        _REAL_FINALIZER(journal, raw, container_id, **kwargs)
+                    self.assertEqual(_read_analytics_execution_status(real_guard, self.hash), "finished")
+                    self.assertIsNotNone(journal.read_completed_release(self.hash))
+                self.events.append("fsync_completion")
+            self.completion.side_effect = finish
+            if failure:
+                with self.assertRaises(ExecutorUnavailableError): self.execute()
+                self.assertEqual(_read_analytics_execution_status(real_guard, self.hash),
+                                 "finished" if failure == "commit-after" else "executing")
+                if failure in ("commit", "commit-after"):
+                    self.assertEqual(self.phase, "switched")
+                    self.assertIsNotNone(journal.read_completed_release(self.hash))
+                    self.stop.assert_not_called()
+                    with (patch.object(AnalyticsRouteJournal, "read", _REAL_JOURNAL_READ),
+                          patch.object(AnalyticsRouteJournal, "exclusive", _REAL_JOURNAL_EXCLUSIVE),
+                          patch.object(AnalyticsRouteJournal, "finish_and_record_completed_release", _REAL_FINALIZER),
+                          patch("deployment.analytics_route_journal.os.getuid", return_value=uid),
+                          patch("deployment.analytics_route_journal.os.getgid", return_value=gid)):
+                        journal.reconcile_completed_release(self.raw, self.new_id, replay_guard=real_guard)
+                    self.assertEqual(_read_analytics_execution_status(real_guard, self.hash), "finished")
+                else:
+                    self.assertEqual(self.phase, "restored")
+                    self.assertIsNone(journal.read_completed_release(self.hash))
+                    self.stop.assert_called_once()
+            else:
+                self.assertEqual(parse_canonical_response(self.execute()).executor_request_sha256, self.hash)
+                self.stop.assert_not_called()
         self.execution.assert_called_once()
-        self.stop.assert_not_called()
 
     def test_failed_retirement_never_stages_or_switches(self):
         """A pending intent remains visible but never grants new deployment."""
@@ -1399,6 +1535,7 @@ class OrdinaryCommittedRestartTests(ReplayTestCase):
             "previous_digest": self.previous_digest,
         })
         data["promotion_request_sha256"] = hashlib.sha256(promotion).hexdigest()
+        data["oidc_jti"], data["github_run_id"], data["github_run_attempt"] = "jti-1", 7, 1
         self.raw = canonical_bytes(data)
         self.request_hash = hashlib.sha256(self.raw).hexdigest()
         self.prior_owner, self.next_owner = OrdinarySignedPredecessorTests.pair()
@@ -1434,9 +1571,12 @@ class OrdinaryCommittedRestartTests(ReplayTestCase):
         )
 
     def finish(self):
-        """Record exact immutable request/container before marking replay done."""
+        """Durable success is replay FINISHED plus fsynced completion."""
         self.journal.record_execution(self.raw, "b" * 64)
         self.guard.finish_execution("jti-1", **self.binding)
+        self.journal.record_completed_release(
+            self.raw, "b" * 64, replay_guard=self.guard,
+        )
 
     def attempt(self, *, signed_owner=None, active_image=None):
         """Review a prior and next root signature and live route without writes."""
@@ -1445,6 +1585,7 @@ class OrdinaryCommittedRestartTests(ReplayTestCase):
         )
         former = self.prior_owner[1:]
         signed = self.next_owner[1:] if signed_owner is None else signed_owner
+        uid, gid = os.getuid(), os.getgid()
         identities = {
             "expected_executor_uid": 991, "expected_executor_gid": 991,
             "expected_replay_directory_uid": os.getuid(),
@@ -1475,6 +1616,22 @@ class OrdinaryCommittedRestartTests(ReplayTestCase):
             stack.enter_context(patch.object(
                 AnalyticsRouteJournal, "__init__", bind_existing_directory,
             ))
+            def actual_storage_completion(target, raw, container_id, *, replay_guard):
+                # Only entrypoint identity is simulated as UID991. Files and
+                # SQLite retain the real test user's custody and test clock.
+                replay_guard._current_time = lambda: self.now
+                with (patch("deployment.analytics_route_journal.os.getuid", return_value=uid),
+                      patch("deployment.analytics_route_journal.os.getgid", return_value=gid)):
+                    return _REAL_RECONCILE_COMPLETION(target, raw, container_id,
+                                                      replay_guard=replay_guard)
+            stack.enter_context(patch.object(AnalyticsRouteJournal, "reconcile_completed_release",
+                                             actual_storage_completion))
+            def actual_crash_recovery(replay_guard):
+                replay_guard._current_time = lambda: self.now
+                return _REAL_RECOVER_REPLAY(replay_guard)
+            stack.enter_context(patch(
+                "deployment.analytics_executor._recover_analytics_completion_replay",
+                side_effect=actual_crash_recovery))
             stack.enter_context(patch(
                 "deployment.replay_sqlite.PRODUCTION_REPLAY_DATABASE", self.path,
             ))
@@ -1519,6 +1676,414 @@ class OrdinaryCommittedRestartTests(ReplayTestCase):
         self.assertIsNone(self.attempt())
         self.assertEqual(storage(), before)
 
+    def test_failed_receipt_fsync_never_publishes_final_and_retry_works(self):
+        """Power loss before fsync leaves only an ignored pending file."""
+        self.journal.record_execution(self.raw,"b"*64)
+        self.guard.finish_execution("jti-1",**self.binding)
+        sync=os.fsync
+        def fail_before_publication(fd):
+            if os.fstat(fd).st_mode & 0o170000 == 0o100000:
+                raise OSError("synthetic failed payload fsync")
+            return sync(fd)
+        with patch("deployment.analytics_route_journal.os.fsync",
+                   side_effect=fail_before_publication):
+            with self.assertRaises(Exception):
+                self.journal.record_completed_release(
+                    self.raw,"b"*64,replay_guard=self.guard)
+        self.assertIsNone(self.journal.read_completed_release(self.request_hash))
+        self.journal.record_completed_release(
+            self.raw,"b"*64,replay_guard=self.guard)
+        self.assertIsNotNone(self.journal.read_completed_release(self.request_hash))
+
+    def test_failed_cleanup_keeps_final_receipt_unchanged_and_holds(self):
+        self.finish()
+        proofs = Path(self.journal._directory) / "executions"
+        final = proofs / ("completion-" + self.request_hash + ".json")
+        original = final.read_bytes()
+        with patch("deployment.analytics_route_journal.os.unlink", side_effect=PermissionError("synthetic")):
+            with self.assertRaises(Exception):
+                self.journal.record_completed_release(self.raw, "b" * 64, replay_guard=self.guard)
+        self.assertEqual(final.read_bytes(), original)
+        self.assertEqual(len(list(proofs.glob(".completion-*.pending"))), 1)
+        self.assertIsNotNone(self.journal.read_completed_release(self.request_hash))
+
+    def test_restart_requires_directory_fsync_and_recovers_after_failure(self):
+        self.finish()
+        real_fsync = os.fsync
+        def fail_directory(fd):
+            if stat.S_ISDIR(os.fstat(fd).st_mode):
+                raise OSError("injected directory sync failure")
+            return real_fsync(fd)
+        with patch("deployment.analytics_route_journal.os.fsync", side_effect=fail_directory):
+            with self.assertRaises(Exception):
+                self.journal.read_completed_release(self.request_hash)
+        self.assertIsNotNone(self.journal.read_completed_release(self.request_hash))
+
+    def test_duplicate_completion_cleans_only_own_pending_file(self):
+        self.finish()
+        proofs = Path(self.journal._directory) / "executions"
+        before = {p.name: p.read_bytes() for p in proofs.iterdir()}
+        with self.assertRaises(Exception):
+            self.journal.record_completed_release(self.raw, "b" * 64, replay_guard=self.guard)
+        self.assertEqual({p.name: p.read_bytes() for p in proofs.iterdir()}, before)
+
+    def test_expired_executing_replay_is_retained_until_receipt(self):
+        self.journal.record_execution(self.raw, "b" * 64)
+        self.now = NOW + 1000
+        self.guard.consume("unrelated-before", expires_at=self.now + 100,
+                           request_hash="d" * 64, run_id=8, run_attempt=1)
+        self.assertEqual(_read_analytics_execution_status(self.guard, self.request_hash), "executing")
+        self.journal.finish_and_record_completed_release(
+            self.raw, "b" * 64, replay_guard=self.guard,
+            jti="jti-1", run_id=7, run_attempt=1)
+        self.assertEqual(_read_analytics_execution_status(self.guard, self.request_hash), "finished")
+        self.guard.consume("unrelated-after", expires_at=self.now + 100,
+                           request_hash="e" * 64, run_id=9, run_attempt=1)
+        self.assertIsNone(_read_analytics_execution_status(self.guard, self.request_hash))
+        self.assertIsNotNone(self.journal.read_completed_release(self.request_hash))
+
+    def test_concurrent_consume_cannot_prune_during_publication(self):
+        from deployment.analytics_route_journal import _rename_completed_receipt_exclusive
+        self.journal.record_execution(self.raw, "b" * 64)
+        self.now = NOW + 1000
+        started, resume = threading.Event(), threading.Event()
+        failures = []
+        def publish(*args):
+            started.set()
+            if not resume.wait(5):
+                raise TimeoutError("test did not resume publication")
+            return _rename_completed_receipt_exclusive(*args)
+        def finish():
+            try:
+                self.journal.finish_and_record_completed_release(
+                    self.raw, "b" * 64, replay_guard=self.guard,
+                    jti="jti-1", run_id=7, run_attempt=1)
+            except Exception as error:
+                failures.append(error)
+        with patch("deployment.analytics_route_journal._rename_completed_receipt_exclusive", side_effect=publish):
+            worker = threading.Thread(target=finish)
+            worker.start()
+            try:
+                self.assertTrue(started.wait(5))
+                with self.assertRaises(Exception):
+                    self.guard.consume("concurrent", expires_at=self.now + 100,
+                                       request_hash="d" * 64, run_id=8, run_attempt=1)
+            finally:
+                resume.set()
+                worker.join(5)
+            self.assertFalse(worker.is_alive())
+        self.assertEqual(failures, [])
+        self.assertIsNotNone(self.journal.read_completed_release(self.request_hash))
+        self.guard.consume("after", expires_at=self.now + 100,
+                           request_hash="e" * 64, run_id=9, run_attempt=1)
+        self.assertIsNone(_read_analytics_execution_status(self.guard, self.request_hash))
+
+    def test_interrupted_after_rename_reconciles_only_completion_on_restart(self):
+        self.journal.record_execution(self.raw, "b" * 64)
+        from deployment.analytics_route_journal import _rename_completed_receipt_exclusive
+        def interrupted(*args):
+            _rename_completed_receipt_exclusive(*args)
+            raise OSError("injected interruption after rename")
+        with patch("deployment.analytics_route_journal._rename_completed_receipt_exclusive", side_effect=interrupted):
+            with self.assertRaises(Exception):
+                self.journal.finish_and_record_completed_release(
+                    self.raw, "b" * 64, replay_guard=self.guard,
+                    jti="jti-1", run_id=7, run_attempt=1)
+        self.assertEqual(_read_analytics_execution_status(self.guard, self.request_hash), "executing")
+        self.assertIsNotNone(self.journal.read_completed_release(self.request_hash))
+        self.assertIsNone(self.attempt())
+        self.assertEqual(_read_analytics_execution_status(self.guard, self.request_hash), "finished")
+        before = self.path.read_bytes()
+        self.assertIsNone(self.attempt())
+        self.assertEqual(self.path.read_bytes(), before)
+
+    def test_failure_before_commit_converges_without_redeployment(self):
+        self.check_commit_failure(after=False)
+
+    def test_real_hot_journal_restart_preserves_consumption_and_reconciles(self):
+        """A killed SQLite writer leaves a REAL hot DELETE journal, not a mock."""
+        from deployment.tests.test_replay_sqlite import ConnectionProxy
+        self.journal.record_execution(self.raw, "b" * 64)
+        connect = self.guard._connect
+        with patch.object(self.guard, "_connect", side_effect=lambda fd:
+                          ConnectionProxy(connect(fd), fail_contains="COMMIT")):
+            from deployment.analytics_route_journal import AnalyticsCompletionPending
+            with self.assertRaises(AnalyticsCompletionPending):
+                self.journal.finish_and_record_completed_release(self.raw, "b" * 64,
+                    replay_guard=self.guard, jti="jti-1", run_id=7, run_attempt=1)
+        with closing(self.direct()) as conn:
+            conn.executemany("INSERT INTO consumptions VALUES(?,?,?,?,?,?)", [
+                (f"untouched-{n}", NOW + 100, f"{n:064x}", n + 100, 1, "consumed")
+                for n in range(600)])
+            conn.commit()
+        killed = subprocess.run([sys.executable, "-I", "-c", '''
+import os, sqlite3, sys
+c=sqlite3.connect(sys.argv[1], isolation_level=None)
+c.execute("PRAGMA synchronous=FULL")
+c.execute("PRAGMA cache_size=5")
+c.execute("BEGIN IMMEDIATE")
+c.execute("UPDATE consumptions SET status='finished'")
+os._exit(91)
+''', str(self.path)], timeout=10, capture_output=True)
+        self.assertEqual(killed.returncode, 91)
+        hot = self.path.with_name("replay.sqlite3-journal")
+        self.assertTrue(hot.read_bytes().startswith(bytes.fromhex("d9d505f920a163d7")))
+        self.assertEqual(stat.S_IMODE(hot.stat().st_mode), 0o660)
+        before = self.path.read_bytes(), hot.read_bytes()
+        # Recovery must not begin before owner/live authority is verified.
+        with self.assertRaises(ExecutorUnavailableError):
+            self.attempt(signed_owner=(self.next_owner[1],
+                replace(self.next_owner[2], owner_signature_verified=False)))
+        self.assertEqual((self.path.read_bytes(), hot.read_bytes()), before)
+        hot.chmod(0o600)
+        with self.assertRaises(ExecutorUnavailableError): self.attempt()
+        self.assertEqual((self.path.read_bytes(), hot.read_bytes()), before)
+        hot.chmod(0o660)
+        self.assertIsNone(self.attempt())
+        self.assertFalse(hot.exists())
+        self.assertEqual(_read_analytics_execution_status(self.guard, self.request_hash), "finished")
+        with closing(self.direct()) as conn:
+            self.assertEqual(conn.execute("SELECT DISTINCT status FROM consumptions WHERE jti LIKE 'untouched-%'").fetchall(), [("consumed",)])
+            self.assertEqual(conn.execute("SELECT count(*) FROM consumptions").fetchone(), (601,))
+
+    def test_failure_after_commit_converges_without_redeployment(self):
+        self.check_commit_failure(after=True)
+
+    def check_commit_failure(self, *, after):
+        from deployment.tests.test_replay_sqlite import ConnectionProxy
+        connect = self.guard._connect
+        self.journal.record_execution(self.raw, "b" * 64)
+        class CommitFailure(ConnectionProxy):
+            def execute(proxy, sql, parameters=()):
+                if sql == "COMMIT":
+                    if after:
+                        proxy.connection.execute(sql, parameters)
+                    raise OSError("injected COMMIT acknowledgement failure")
+                return proxy.connection.execute(sql, parameters)
+        with patch.object(self.guard, "_connect", side_effect=lambda fd: CommitFailure(connect(fd))):
+            with self.assertRaises(Exception):
+                self.journal.finish_and_record_completed_release(self.raw, "b" * 64,
+                    replay_guard=self.guard, jti="jti-1", run_id=7, run_attempt=1)
+        self.assertEqual(_read_analytics_execution_status(self.guard, self.request_hash),
+                         "finished" if after else "executing")
+        receipt = self.journal.read_completed_release(self.request_hash)
+        self.assertIsNotNone(receipt)
+        self.now = NOW + 1000
+        self.assertIsNone(self.attempt())
+        self.assertEqual(_read_analytics_execution_status(self.guard, self.request_hash), "finished")
+        self.guard.consume("prune-after-reconcile", expires_at=self.now + 100,
+                           request_hash="d" * 64, run_id=8, run_attempt=1)
+        self.assertIsNone(_read_analytics_execution_status(self.guard, self.request_hash))
+        self.assertEqual(self.journal.read_completed_release(self.request_hash), receipt)
+        self.assertIsNone(self.attempt())
+
+    def test_directory_fsync_failure_reconciles_exact_receipt(self):
+        self.journal.record_execution(self.raw, "b" * 64)
+        sync = os.fsync
+        def failure(fd):
+            if stat.S_ISDIR(os.fstat(fd).st_mode):
+                raise OSError("injected publication directory fsync")
+            return sync(fd)
+        with patch("deployment.analytics_route_journal.os.fsync", side_effect=failure):
+            with self.assertRaises(Exception):
+                self.journal.finish_and_record_completed_release(self.raw, "b" * 64,
+                    replay_guard=self.guard, jti="jti-1", run_id=7, run_attempt=1)
+        self.assertEqual(_read_analytics_execution_status(self.guard, self.request_hash), "executing")
+        self.assertIsNone(self.attempt())
+        self.assertEqual(_read_analytics_execution_status(self.guard, self.request_hash), "finished")
+
+    def test_failed_rollback_closes_real_transaction_and_can_reconcile_receipt(self):
+        from deployment.tests.test_replay_sqlite import ConnectionProxy
+        self.journal.record_execution(self.raw, "b" * 64)
+        connect = self.guard._connect
+        with patch.object(self.guard, "_connect", side_effect=lambda fd:
+                          ConnectionProxy(connect(fd), fail_contains="COMMIT", rollback_failure=True)):
+            with self.assertRaises(Exception):
+                self.journal.finish_and_record_completed_release(self.raw, "b" * 64,
+                    replay_guard=self.guard, jti="jti-1", run_id=7, run_attempt=1)
+        self.assertEqual(_read_analytics_execution_status(self.guard, self.request_hash), "executing")
+        self.assertIsNone(self.attempt())
+        self.assertEqual(_read_analytics_execution_status(self.guard, self.request_hash), "finished")
+
+    def test_concurrent_pruning_cannot_commit_before_receipt_and_commit(self):
+        from deployment.tests.test_replay_sqlite import ConnectionProxy
+        self.journal.record_execution(self.raw, "b" * 64)
+        self.now = NOW + 1000
+        connect = self.guard._connect
+        reached, resume = threading.Event(), threading.Event()
+        failures = []
+        class BeforeCommit(ConnectionProxy):
+            def execute(proxy, sql, parameters=()):
+                if sql == "COMMIT":
+                    reached.set()
+                    if not resume.wait(5): raise TimeoutError("commit test timeout")
+                return proxy.connection.execute(sql, parameters)
+        def finalize():
+            try:
+                self.journal.finish_and_record_completed_release(self.raw, "b" * 64,
+                    replay_guard=self.guard, jti="jti-1", run_id=7, run_attempt=1)
+            except Exception as error: failures.append(error)
+        consumer = self.make_guard()
+        with patch.object(self.guard, "_connect", side_effect=lambda fd: BeforeCommit(connect(fd))):
+            worker=threading.Thread(target=finalize)
+            worker.start()
+            try:
+                self.assertTrue(reached.wait(5))
+                self.assertIsNotNone(self.journal.read_completed_release(self.request_hash))
+                with self.assertRaises(Exception):
+                    consumer.consume("concurrent-at-commit", expires_at=self.now+100,
+                                     request_hash="d"*64, run_id=8, run_attempt=1)
+            finally:
+                resume.set()
+                worker.join(5)
+            self.assertFalse(worker.is_alive())
+        self.assertEqual(failures, [])
+        consumer.consume("prune-after-commit", expires_at=self.now+100,
+                         request_hash="d"*64, run_id=8, run_attempt=1)
+        self.assertIsNone(_read_analytics_execution_status(self.guard, self.request_hash))
+        self.assertIsNone(self.attempt())
+
+    def test_reconciliation_requires_both_owner_signatures_and_exact_live_route(self):
+        from deployment.tests.test_replay_sqlite import ConnectionProxy
+        self.journal.record_execution(self.raw, "b" * 64)
+        connect = self.guard._connect
+        with patch.object(self.guard, "_connect", side_effect=lambda fd:
+                          ConnectionProxy(connect(fd), fail_contains="COMMIT")):
+            with self.assertRaises(Exception):
+                self.journal.finish_and_record_completed_release(self.raw, "b" * 64,
+                    replay_guard=self.guard, jti="jti-1", run_id=7, run_attempt=1)
+        before = self.path.read_bytes()
+        with self.assertRaises(ExecutorUnavailableError):
+            self.attempt(active_image=self.previous_image)
+        with self.assertRaises(ExecutorUnavailableError):
+            self.attempt(signed_owner=(self.next_owner[1],
+                         replace(self.next_owner[2], owner_signature_verified=False)))
+        self.assertEqual(self.path.read_bytes(), before)
+        self.assertEqual(_read_analytics_execution_status(self.guard, self.request_hash), "executing")
+
+    def test_real_finalizer_rejects_generation_one(self):
+        self.journal.record_execution(self.raw, "b" * 64)
+        transaction = Path(self.journal._directory) / "transaction.json"
+        transaction.write_bytes(canonical_bytes({**self.switched, "generation": 1}))
+        with self.assertRaises(Exception):
+            self.journal.finish_and_record_completed_release(self.raw, "b" * 64,
+                replay_guard=self.guard, jti="jti-1", run_id=7, run_attempt=1)
+        self.assertIsNone(self.journal.read_completed_release(self.request_hash))
+        self.assertEqual(_read_analytics_execution_status(self.guard, self.request_hash), "executing")
+
+    def test_publication_failure_rolls_back_replay_transition(self):
+        self.journal.record_execution(self.raw, "b" * 64)
+        with patch("deployment.analytics_route_journal._rename_completed_receipt_exclusive", side_effect=OSError("failure")):
+            with self.assertRaises(Exception):
+                self.journal.finish_and_record_completed_release(
+                    self.raw, "b" * 64, replay_guard=self.guard,
+                    jti="jti-1", run_id=7, run_attempt=1)
+        self.assertEqual(_read_analytics_execution_status(self.guard, self.request_hash), "executing")
+        self.assertIsNone(self.journal.read_completed_release(self.request_hash))
+        with self.assertRaises(ExecutorUnavailableError):
+            self.attempt()
+        # Retry only the interrupted metadata boundary, no coordinator or
+        # deployment call. Its original executing row was never pruned.
+        self.journal.finish_and_record_completed_release(self.raw, "b" * 64,
+            replay_guard=self.guard, jti="jti-1", run_id=7, run_attempt=1)
+        self.assertEqual(_read_analytics_execution_status(self.guard, self.request_hash), "finished")
+        self.assertIsNotNone(self.journal.read_completed_release(self.request_hash))
+
+    def test_reconciliation_rejects_wrong_original_jti_run_and_attempt(self):
+        from deployment.tests.test_replay_sqlite import ConnectionProxy
+        self.journal.record_execution(self.raw, "b" * 64)
+        connect = self.guard._connect
+        with patch.object(self.guard, "_connect", side_effect=lambda fd:
+                          ConnectionProxy(connect(fd), fail_contains="COMMIT")):
+            with self.assertRaises(Exception):
+                self.journal.finish_and_record_completed_release(self.raw, "b" * 64,
+                    replay_guard=self.guard, jti="jti-1", run_id=7, run_attempt=1)
+        for field, value, original in (("jti","wrong-jti","jti-1"),
+                                       ("github_run_id",8,7), ("github_run_attempt",2,1),
+                                       ("status","consumed","executing")):
+            with self.subTest(field=field):
+                conn=self.direct()
+                try:
+                    conn.execute("UPDATE consumptions SET " + field + "=?", (value,))
+                    conn.commit()
+                    before=self.path.read_bytes()
+                    with self.assertRaises(ExecutorUnavailableError): self.attempt()
+                    self.assertEqual(self.path.read_bytes(),before)
+                    conn.execute("UPDATE consumptions SET " + field + "=?", (original,))
+                    conn.commit()
+                finally:
+                    conn.close()
+
+    def test_completed_certificate_survives_legitimate_replay_expiry(self):
+        """Fresh signed GitHub JTI may prune an old success without breaking boot."""
+        self.finish()
+        completed = self.journal.read_completed_release(self.request_hash)
+        self.assertEqual(completed["request_sha256"], self.request_hash)
+        self.assertIsNone(self.attempt())
+        self.now = NOW + 1000
+        self.guard.consume(
+            "new-unrelated-github-jti", expires_at=self.now + 100,
+            request_hash="d" * 64, run_id=8, run_attempt=1,
+        )
+        self.assertIsNone(_read_analytics_execution_status(self.guard, self.request_hash))
+        before = (self.path.read_bytes(), self.journal.read())
+        self.assertIsNone(self.attempt())
+        self.assertIsNone(self.attempt())
+        self.assertEqual((self.path.read_bytes(), self.journal.read()), before)
+
+    def test_missing_certificate_with_pruned_replay_is_hold(self):
+        """A crashed post-FINISHED pre-certificate path is always HOLD."""
+        self.journal.record_execution(self.raw, "b" * 64)
+        self.guard.finish_execution("jti-1", **self.binding)
+        with self.assertRaises(ExecutorUnavailableError):
+            self.attempt()
+        self.now = NOW + 1000
+        self.guard.consume(
+            "next-unique-jti", expires_at=self.now + 100,
+            request_hash="d" * 64, run_id=8, run_attempt=1,
+        )
+        with self.assertRaises(ExecutorUnavailableError):
+            self.attempt()
+
+    def test_unfinished_replay_cannot_write_completed_certificate(self):
+        """No forged FINISHED record when SQLite is only CONSUMED/EXECUTING."""
+        self.journal.record_execution(self.raw, "b" * 64)
+        with self.assertRaises(Exception):
+            self.journal.record_completed_release(
+                self.raw, "b" * 64, replay_guard=self.guard,
+            )
+        self.assertIsNone(self.journal.read_completed_release(self.request_hash))
+
+    def test_valid_completion_cannot_override_unfinished_replay(self):
+        """A real receipt alone never admits a currently executing JTI."""
+        self.finish()
+        self.assertIsNotNone(self.journal.read_completed_release(self.request_hash))
+        self.assertIsNone(self.attempt())
+        with patch("deployment.analytics_executor._read_analytics_execution_status",
+                   return_value="executing"):
+            with self.assertRaises(ExecutorUnavailableError):
+                self.attempt()
+
+    def test_completion_certificate_tamper_and_symlink_are_hold(self):
+        self.finish()
+        certificate = (Path(self.journal._directory) / "executions"
+                       / ("completion-" + self.request_hash + ".json"))
+        original = certificate.read_bytes()
+        before = self.path.read_bytes()
+        with self.assertRaises(Exception):
+            self.journal.record_completed_release(
+                self.raw, "b" * 64, replay_guard=self.guard,
+            )
+        self.assertEqual(certificate.read_bytes(), original)
+        self.assertEqual(self.path.read_bytes(), before)
+        certificate.write_bytes(original.replace(b"finished", b"unknown_"))
+        with self.assertRaises(ExecutorUnavailableError):
+            self.attempt()
+        certificate.unlink()
+        certificate.symlink_to("execution-" + self.request_hash + ".json")
+        with self.assertRaises(ExecutorUnavailableError):
+            self.attempt()
+
     def test_ordinary_restart_requires_both_owner_and_finished_replay(self):
         """Forged source and uncommitted replay can never signal healthy GO."""
         from dataclasses import replace
@@ -1526,6 +2091,9 @@ class OrdinaryCommittedRestartTests(ReplayTestCase):
         with self.assertRaises(ExecutorUnavailableError):
             self.attempt()
         self.guard.finish_execution("jti-1", **self.binding)
+        self.journal.record_completed_release(
+            self.raw, "b" * 64, replay_guard=self.guard,
+        )
         invalid = (
             replace(self.next_owner[2], owner_signature_verified=False),
             replace(self.next_owner[2], approval_sha256="f" * 64),
