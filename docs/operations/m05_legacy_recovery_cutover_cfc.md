@@ -60,6 +60,18 @@ Runtime cd3f, installed stage, product configs and Task014input5f5f56a are
 unchanged; the already given conditional dispatch approval is retained.
 No additional source-stage, cert issuance, replay reset or PROD is proposed.
 
+Actual qualification of this NEW source (not installed): local123 tests,
+116 PASS/7 DEV-fixture skips; DEV as actual omnigpt123/123 PASS. Root
+read-only component matrix6/6 PASS includes original seven-file rollback
+custody/quiesced units, unchanged four-file delta, current/target76 closures,
+protected replay/pending, signedroute/stoppedblue and an empty native reset
+plan. Separate private copy-on-write namespace tests exercise REAL root
+file operations and UID991 admission: successful continuation PASS; injected
+systemctl-start failure gives exact durable phase/returncode and restores
+old files/pending with controllers quiesced PASS. PID1 controls and manager
+selection in those tests are simulated. The original custody is unchanged.
+These tests do not establish original failure cause or live acceptance.
+
 The earlier plan/evidence below is history where superseded by this actual
 outcome. Never reuse its original --recover-docker29 or stage mode.
 
