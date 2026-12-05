@@ -92,7 +92,8 @@ class HistoricalRootOATLineageTests(unittest.TestCase):
             self.assertIn(repr(str(chosen)),code)
             self.assertNotIn("analytics-app-release-330f3255",code)
             self.assertEqual(args[1:7],["--reuid","991","--regid","991","--groups","992"])
-            return SimpleNamespace(returncode=0,stdout="M05_LEGACY_UID991_ACTIVE_IMAGE_ROUTE_PASS\n")
+            os.write(kwargs["stdout"], b"M05_LEGACY_UID991_ACTIVE_IMAGE_ROUTE_PASS\n")
+            return SimpleNamespace(returncode=0)
         with patch("deployment.analytics_legacy_0160_migration.subprocess.run",
                    side_effect=intercepted):
             self.assertIsNone(_live_uid991_route(chosen))
@@ -100,7 +101,7 @@ class HistoricalRootOATLineageTests(unittest.TestCase):
     def test_probe_diagnostic_never_echoes_untrusted_stderr(self):
         output = StringIO()
         def failed(args, **kwargs):
-            kwargs["stderr"].write(b"secret probe marker /private/path")
+            os.write(kwargs["stderr"], b"secret probe marker /private/path")
             return SimpleNamespace(returncode=7, stdout="")
         with (patch("deployment.analytics_legacy_0160_migration.subprocess.run", side_effect=failed),
               patch("deployment.analytics_legacy_0160_migration.os.getuid", return_value=0),
@@ -121,6 +122,15 @@ class HistoricalRootOATLineageTests(unittest.TestCase):
             self.assertEqual(main(), 3)
         self.assertIn("operation=preflight category=OSError", output.getvalue())
         self.assertNotIn("secret", output.getvalue())
+
+    def test_probe_rejects_large_output_without_buffering_it(self):
+        def noisy(args, **kwargs):
+            os.write(kwargs["stdout"], b"M05_LEGACY_UID991_ACTIVE_IMAGE_ROUTE_PASS" + b" " * 200000)
+            os.write(kwargs["stderr"], b"x" * 200000)
+            return SimpleNamespace(returncode=0)
+        with patch("deployment.analytics_legacy_0160_migration.subprocess.run", side_effect=noisy):
+            with self.assertRaises(ValueError):
+                _live_uid991_route(Path("/reviewed"))
 
     def test_failure_or_unknown_database_replay_result_denied(self):
         for key,value in (("pass",False),("database_unchanged",False),
