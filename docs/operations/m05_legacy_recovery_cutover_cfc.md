@@ -7,7 +7,7 @@ serves3141; no0.16.1 installation/acceptance. Exact source correction and a
 bounded root recovery are prepared below; neither is installed/authorized by
 this document. PROD is untouched.
 
-## Docker29 failure and next bounded recovery — 5 December 2026
+## M04 completion corrections, Docker29 failure and bounded recovery — 5 December 2026
 
 Actual cause: Docker29.8.1 prints a deprecated --time flag warning to **stdout**
 before the full CID. Dormant stop succeeds; strict acknowledgement fails before
@@ -15,7 +15,7 @@ removal. An own empty, networkless, no-port/no-host-volume rootless fixture
 reproduced bad old acknowledgement and exact --timeout acknowledgement, then
 was removed. No actual workload was touched by that qualification.
 
-PR316 runtime `68b8d2aff9010b6d1a956ec2527cd5c15cd45eb3` changes both exact-ID
+PR316 runtime `cd3f1904baac54ba7d58fdb06223ce5fd4465ad2` changes both exact-ID
 stop calls to --timeout. It does not strip stdout, accept warnings as identity,
 weaken signatures or change auth. Its tests model the actual producer warning
 and still reject extra stdout. Locally140PASS/1skip; DEV85/85 directly affected
@@ -24,6 +24,18 @@ run hit known setgid EPERM in23 temporary replay fixtures; those strict
 fixtures pass locally and were not relaxed. SSH and Desktop Commander have
 separate /tmp namespaces, so the SSH alternative could not access that test
 checkout. These are reported environment limits, not live deployment proofs.
+
+The later M04 review #7434980750 identified two P1 and one P2 finding in
+that source. Runtime cd3f additionally makes interrupted completion converge
+through verified metadata-only reconciliation before admission, qualifies
+legacy replay custody/schema through the existing descriptor-bound guard,
+and corrects the ordinary generation2 fixture with a real finalizer test.
+Shared Canary/replay code and schema are unchanged. The Docker29 correction
+is retained. Current source validation is recorded in Issue281; these tests
+are developer evidence, not independent approval. Michael's latest approval
+covers prior runtime68b8/recovery4de0 and one fresh request conditionally on
+the existing gates. It does not close the new M04 HOLD or authorize these
+changed privileged bytes. Nothing new has been installed or dispatched.
 
 Current protected evidence: original journal SHA284ef19a remains generation2
 switched; retirement SHA256
@@ -37,20 +49,23 @@ alone does not establish recovery. Replay after this failure SHA256
 `0dd19465f271c911d6ad0b011a18be04f90dd3872d869682b9c178dadc80d293`;
 old44890393889 is now absent after normal consume retention, never reset.
 
-The existing PR317 stage now binds68b8, same76-file330f baseline and exactly
-THREE replacements. Manifest `c4db26f55b65d30c6d27e73065105c91affbbdcf6c0abac890a1370d20be66cc`;
-operator `bb1128c79b98507c45ee0eeddde0343600696faa3bed3454dbe660fa3c68d20a`.
+The existing PR317 stage now bindscd3f, same76-file330f baseline and exactly
+THREE replacements. Manifest `2842b4716a49a0f674973535880553e08691a4ed3b91162540f305a7dbfaec22`;
+operator `259c6e0a13d894f0b3bb88855f39fc25e19501aa2e76514f51ea57a5868aa5bb`.
 Actual native root read-only76-source qualification PASS; no stage install.
 
 The existing cutover operator additionally offers explicit
 `--preflight-docker29` / `--recover-docker29`, SHA256
-`4de0ecda18b0a2449c1ff518eb7d175633de2381ea85af7e5eee08034823da0f`.
+`abea095fb4235185ef9c3c2c43ddfb35ad85dd0936e90f7d6368f692303a4440`.
 All old one-use modes stay historical and cannot be reused. This new mode:
 
 1. Requires exact DEV/root/operator metadata, new staged76-file closure,
-   pinned old baa5/new68b8 four-file delta, unchanged workflow0a11, original
+   pinned old baa5/newcd3f four-file delta, unchanged workflow0a11, original
    root certificate/final receipt, exact failed replay row/hash and pending
    intent, stopped blue, healthy green and Canary/private rules2/3.
+   The current baa5 closure is independently pinned, never inferred from
+   cd3f's replacement hashes. Product source deltas are exactly executor,
+   route journal and first-install; no other authority field may change.
 2. Durably stores all four config preimages and pending/manifest in new
    root0700 `.m05-docker29-retirement-47496526299` custody before stops.
    It stops broker/socket/executor/loopback and repeats artifacts/live checks.
@@ -58,10 +73,10 @@ All old one-use modes stay historical and cannot be reused. This new mode:
    under the original route-directory flock using Linux RENAME_NOREPLACE;
    no overwrite/delete of evidence. It performs **no Docker operation**, no DB
    or replay write. The original stopped blue is retained.
-4. Atomically selects68b8 in the two product configs and two source drop-ins.
-   Targets: both configs `3cbf36a999be57804c02a2ebf8fd706808e23fc832aefcf33fad5ceb7078e468`,
-   broker-dropin `9e71c96d655e90490da05136e4f7a04e66ff970434a373a45c6e03c86a7117b7`,
-   executor-dropin `1660cc45861ea3bd426ff16fa228f038eb94b87d636b3fe36ee5e9f4fb75988c`.
+4. Atomically selectscd3f in the two product configs and two source drop-ins.
+   Targets: both configs `f816a1f70687e03ac83ff787814681ede4a642f262cf7ef89a8cfad35d6899a5`,
+   broker-dropin `aea2793f2d07460fabb1177de61ee97b88f14d54d27a6d141c8c80fded84ca47`,
+   executor-dropin `f6674ecf0556312f7995467ab8126a92c6b39211bdcc5dcd7b7f9cb667ee24a8`.
    It checks the real UID991 source loader/legacy admission before recovering
    only the known failed units, then starts loopback/socket/broker and checks
    actual source selection and unchanged signed route/replay.
@@ -80,8 +95,8 @@ install exact stage bytes, --check/--stage, install exact recovery bytes,
 No in-place edit of installed application source, controller or policy.
 
 A separately approved subsequent Task014 must use a distinct run/JTI and the
-new installed68b8 input. The prepared JSON differs only in that installed
-source field; SHA256 `82d829393e25bdf3269e30646f509af2630ff067ee0d6b72cbd555d1247da2d9`. Same signed
+new installedcd3f input. The prepared JSON differs only in that installed
+source field; SHA256 `5f5f56a4231be4c5d070d826f416a0fac806cc010f6122429893e2dc4afed92e`. Same signed
 Task01344025756074/c155 OCI, owner signature, product50540916 and main0a11.
 It is review-only and has not been submitted. PROD remains behind separate
 explicit approval after real DEV acceptance.

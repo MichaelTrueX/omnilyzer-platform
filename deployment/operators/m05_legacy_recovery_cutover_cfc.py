@@ -699,11 +699,17 @@ def cutover(originals: tuple[tuple[Path, bytes, bytes, int, int], ...], *,
 
 
 # Section: one exact Docker29 partial-retirement recovery, never a replay retry.
-D29_SHA = '68b8d2aff9010b6d1a956ec2527cd5c15cd45eb3'
+D29_SHA = 'cd3f1904baac54ba7d58fdb06223ce5fd4465ad2'
 D29_ROOT = Path('/opt/omnilyzer/deployment/analytics-app-release-' + D29_SHA)
-D29_REVIEW = Path('/home/omnigpt/repos/omnilyzer-platform/.delivery/m05-pr316-recovery-cutover-68b8-20261205/payload')
-D29_HANDOFF = Path('/home/omnigpt/repos/omnilyzer-platform/.delivery/m05-pr316-source-stage-68b8-20261205')
-D29_MANIFEST_SHA = 'c4db26f55b65d30c6d27e73065105c91affbbdcf6c0abac890a1370d20be66cc'
+D29_REVIEW = Path('/home/omnigpt/repos/omnilyzer-platform/.delivery/m05-pr316-recovery-cutover-cd3f-20261205/payload')
+D29_HANDOFF = Path('/home/omnigpt/repos/omnilyzer-platform/.delivery/m05-pr316-source-stage-cd3f-20261205')
+D29_MANIFEST_SHA = '2842b4716a49a0f674973535880553e08691a4ed3b91162540f305a7dbfaec22'
+# Current installed baa5 is a separate authority from the proposed target.
+# Never derive its trusted hashes from a later target's replacement map.
+D29_CURRENT_REPLACEMENTS_SHA = {
+    'deployment/analytics_executor.py': 'ebcd5c91e52e8c5f0817484e93c9f9a3d4501f1c225bf73a59ab38133f79a1b4',
+    'deployment/analytics_route_journal.py': '23b32b2f767655330cea5e242467cb0b7445e245f52bb7f3666a00425268d26a',
+}
 D29_PENDING = ROUTE.with_name('slot-retirement.json')
 D29_PENDING_SHA = '6802dbd556b89397665936e36f8671635779cda29724e9c8003c9ac7fd7749c8'
 D29_REPLAY_SHA = '0dd19465f271c911d6ad0b011a18be04f90dd3872d869682b9c178dadc80d293'
@@ -712,16 +718,16 @@ D29_CUSTODY = Path('/var/lib/omnilyzer/deployment/.m05-docker29-retirement-47496
 D29_BLUE = '227318fc3e8f4a9e2c6b6a6a269f4a2de4052c785ac05014d77a30c93fc4fb47'
 D29_BLUE_IMAGE = 'oci-dev.omnilyzer.ai/omnilyzer/analytics@sha256:6dbdc6319218b19257311d2885e9f697a75fc6066b4eef34068cc8ae6a51c1f1'
 D29_PLAN = (
-    (PLAN[0][0], '33cd898244db3e38c9656711bfa0cdbb674ade669757a94cd269afcbacf5d37a', '3cbf36a999be57804c02a2ebf8fd706808e23fc832aefcf33fad5ceb7078e468', 0o640, 990),
-    (PLAN[1][0], '33cd898244db3e38c9656711bfa0cdbb674ade669757a94cd269afcbacf5d37a', '3cbf36a999be57804c02a2ebf8fd706808e23fc832aefcf33fad5ceb7078e468', 0o640, 991),
-    (PLAN[2][0], PLAN[2][1], '9e71c96d655e90490da05136e4f7a04e66ff970434a373a45c6e03c86a7117b7', 0o644, 0),
-    (PLAN[3][0], PLAN[3][1], '1660cc45861ea3bd426ff16fa228f038eb94b87d636b3fe36ee5e9f4fb75988c', 0o644, 0),
+    (PLAN[0][0], '33cd898244db3e38c9656711bfa0cdbb674ade669757a94cd269afcbacf5d37a', 'f816a1f70687e03ac83ff787814681ede4a642f262cf7ef89a8cfad35d6899a5', 0o640, 990),
+    (PLAN[1][0], '33cd898244db3e38c9656711bfa0cdbb674ade669757a94cd269afcbacf5d37a', 'f816a1f70687e03ac83ff787814681ede4a642f262cf7ef89a8cfad35d6899a5', 0o640, 991),
+    (PLAN[2][0], PLAN[2][1], 'aea2793f2d07460fabb1177de61ee97b88f14d54d27a6d141c8c80fded84ca47', 0o644, 0),
+    (PLAN[3][0], PLAN[3][1], 'f6674ecf0556312f7995467ab8126a92c6b39211bdcc5dcd7b7f9cb667ee24a8', 0o644, 0),
 )
 D29_LOOPBACK = 'omnilyzer-analytics-loopback.service'
 
 
 def d29_inputs():
-    """Closed four-file baa5->68b8 delta; never rotate workflow or other pins."""
+    """Closed four-file baa5->cd3f delta; never rotate workflow or other pins."""
     result = []
     for name, before, after, mode, gid in D29_PLAN:
         path = Path(name)
@@ -740,7 +746,7 @@ def d29_inputs():
                     or b['expected_workflow_sha'] != BOOT_WORKFLOW
                     or set(a['source_sha256']) != set(b['source_sha256'])
                     or {k for k in a['source_sha256'] if a['source_sha256'][k] != b['source_sha256'][k]}
-                        != {'deployment/analytics_first_install.py'}):
+                        != {'deployment/analytics_executor.py', 'deployment/analytics_route_journal.py', 'deployment/analytics_first_install.py'}):
                 raise ValueError('Docker29 unrelated authority delta')
         elif new != old.replace(str(SOURCE).encode(), str(D29_ROOT).encode()) or old.count(str(SOURCE).encode()) != 1:
             raise ValueError('Docker29 unrelated service delta')
@@ -787,8 +793,7 @@ def d29_sources(*, staged):
 
     # The live read-only observer below imports current baa5, never unpinned
     # user source. Rehash its entire closed root before that first import.
-    current_expected = {**m['baseline_files_sha256'], **m['replacement_sha256']}
-    current_expected['deployment/analytics_first_install.py'] = m['baseline_files_sha256']['deployment/analytics_first_install.py']
+    current_expected = {**m['baseline_files_sha256'], **D29_CURRENT_REPLACEMENTS_SHA}
     parent_trusted(SOURCE / 'deployment/analytics_active_state_review.py')
     meta = SOURCE.lstat()
     if not stat.S_ISDIR(meta.st_mode) or (meta.st_uid, meta.st_gid, stat.S_IMODE(meta.st_mode)) != (0, 0, 0o755):
