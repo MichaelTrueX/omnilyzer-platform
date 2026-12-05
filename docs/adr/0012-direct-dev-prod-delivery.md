@@ -92,3 +92,39 @@ owner-approved PROD release adapter must bind real signed evidence, trusted
 DEV receipts, runtime credentials, readiness and rollback to the new
 preflight before activation. No current PROD deployment is authorized.
 Application rollback remains the retained signed digest and compatible data.
+
+## Analytics direct release pilot
+
+The proposed Analytics operator separates an ordinary application release
+from deployment-platform setup and repair. [The direct transaction](../../deployment/analytics_direct_release.py)
+serializes one digest switch per host. [Target admission](../../deployment/analytics_direct_admission.py)
+uses the original Task013 verification through the installed reviewer,
+a separate signed application-only target approval, and signed DEV functional
+evidence for the identical PROD artifact. The approval binds the current
+rollback digest and has an expiry. Source approval does not grant deployment.
+
+The disabled [PROD Compose adapter](../../deployment/analytics_direct_compose.py)
+uses the existing isolated, rootless Analytics profile and two locally
+available digest-pinned images. It changes one application service. The
+authenticated functional probe and existing stage gates belong to the
+reviewed host installation. The transaction writes one durable outcome
+per approval. It returns the recorded outcome on replay and blocks all
+new releases when a previous mutation has an uncertain result. An unhealthy
+candidate triggers rollback only after a completed switch and verified
+candidate identity under the application-only, rollback-compatible approval.
+
+This increment is source and disposable test evidence. The existing
+production configuration stays disabled. Live adoption requires the
+existing protected Task013 trust roots and registry access, a reviewed DEV
+runtime and signed functional receipt producer, a trusted PROD approval
+and probe, and separate operator installation and cutover authorization.
+The source-only single-slot adapter does not satisfy the existing PROD
+inactive-slot acceptance gate. Resolve the switch design and capacity for
+that gate before approving live promotion. Preserve the existing release
+path during that decision and any in-flight release.
+
+Pilot acceptance on authorized hosts requires two ordinary versions through
+the same operator, one failed DEV functional probe with verified rollback,
+and rejection of duplicate or ambiguous operations. Record elapsed time,
+active work, tokens and failure cause for comparison with prior routine
+releases.
