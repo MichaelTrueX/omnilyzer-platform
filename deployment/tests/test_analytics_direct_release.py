@@ -70,6 +70,7 @@ class FixtureDocker:
         self.image = IMAGE_PREFIX + digest("a")
         self.switches = []
         self.fail_after_switch = False
+        self.exit_digest = None
         self.container = "f" * 64
 
     def run(self, argv, *, cwd, environment, timeout):
@@ -80,12 +81,14 @@ class FixtureDocker:
         if command[:2] == ("image", "inspect"):
             return CommandResult(0, digest("d") + " " + json.dumps([command[-1]]), "")
         if command[0] == "ps":
+            assert "--all" in command
             assert f"label=com.docker.compose.project={PROJECT}" in command
             assert f"label=com.docker.compose.service={SERVICE}" in command
             return CommandResult(0, self.container, "")
         if command[:2] == ("container", "inspect"):
             assert command[-1] == self.container
-            return CommandResult(0, self.image + " " + digest("d") + " running", "")
+            status = "exited" if self.image == IMAGE_PREFIX + str(self.exit_digest) else "running"
+            return CommandResult(0, self.image + " " + digest("d") + " " + status, "")
         if command[0] == "compose":
             assert command[-7:] == ("up", "--detach", "--no-deps", "--no-build", "--pull", "never", SERVICE)
             self.image = environment["ANALYTICS_PROD_IMAGE"]
@@ -114,7 +117,9 @@ class AnalyticsDirectReleaseTest(unittest.TestCase):
 
     def functional_probe(self):
         """Mark only the selected fixture image unhealthy."""
-        return self.docker.image != IMAGE_PREFIX + str(self.unhealthy)
+        return self.docker.image not in {
+            IMAGE_PREFIX + str(self.unhealthy), IMAGE_PREFIX + str(self.docker.exit_digest),
+        }
 
     def release(self, fixture, *, enabled=True):
         """Call the same entry point with explicit sandbox activation."""
@@ -127,11 +132,11 @@ class AnalyticsDirectReleaseTest(unittest.TestCase):
         """Use the same operator for two different versions without redoing an old release."""
         first = FixtureAdmission(digest("b"), digest("a"), 1)
         second = FixtureAdmission(digest("c"), digest("b"), 2)
-        self.assertEqual(self.release(first).active_digest, digest("b"))
-        self.assertEqual(self.release(second).active_digest, digest("c"))
+        self.assertEqual(self.release(first).verified_digest, digest("b"))
+        self.assertEqual(self.release(second).verified_digest, digest("c"))
         replay = self.release(first)
         self.assertTrue(replay.replayed)
-        self.assertEqual(replay.active_digest, digest("b"))
+        self.assertEqual(replay.verified_digest, digest("b"))
         self.assertEqual(self.docker.switches, [digest("b"), digest("c")])
         self.assertEqual(self.runtime.observed_digest(), digest("c"))
 
@@ -140,7 +145,7 @@ class AnalyticsDirectReleaseTest(unittest.TestCase):
         fixture = FixtureAdmission(digest("b"), digest("a"), 1)
         self.unhealthy = digest("b")
         result = self.release(fixture)
-        self.assertEqual((result.outcome, result.active_digest), ("rolled_back", digest("a")))
+        self.assertEqual((result.outcome, result.verified_digest), ("rolled_back", digest("a")))
         self.assertTrue(self.release(fixture).replayed)
         self.assertEqual(self.docker.switches, [digest("b"), digest("a")])
 
@@ -188,6 +193,10 @@ class AnalyticsDirectReleaseTest(unittest.TestCase):
     def test_real_signatures_bind_prod_to_task013_and_dev_receipt(self):
         """Reject altered target and DEV evidence using actual disposable SSH signatures."""
         fake = FixtureAdmission(digest("b"), digest("a"), 1)
+        prior = replace(
+            fake.evidence, image=IMAGE_PREFIX + digest("a"), manifest_sha256="a" * 64,
+            source=replace(fake.evidence.source, oci_manifest_digest=digest("a")),
+        )
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         directory = Path(temporary.name)
@@ -220,12 +229,14 @@ class AnalyticsDirectReleaseTest(unittest.TestCase):
             "candidate_digest": fake.claim.candidate_digest, "previous_digest": fake.claim.previous_digest,
             "dev_evidence_sha256": hashlib.sha256(dev).hexdigest(), "expires_at": fake.claim.expires_at,
             "task013_manifest_sha256": fake.evidence.manifest_sha256,
+            "rollback_manifest_sha256": prior.manifest_sha256,
         })
 
-        def run(raw_approval, raw_dev):
+        def run(raw_approval, raw_dev, rollback=prior):
             """Use actual target and DEV signature checks with fixture Task013 evidence."""
             adapter = SignedAnalyticsAdmission(
-                lambda: fake.evidence, approval=raw_approval, approval_signature=request_signature,
+                lambda: fake.evidence, review_rollback=lambda: rollback,
+                approval=raw_approval, approval_signature=request_signature,
                 owner_signers=owner_signers, dev_receipt=raw_dev,
                 dev_signature=dev_signature, dev_signers=dev_signers,
             )
@@ -238,5 +249,31 @@ class AnalyticsDirectReleaseTest(unittest.TestCase):
             run(request.replace(b'"prod"', b'"dev"'), dev)
         with self.assertRaisesRegex(DirectReleaseHold, "signature did not verify"):
             run(request, dev.replace(digest("b").encode(), digest("c").encode()))
+        with self.assertRaisesRegex(DirectReleaseHold, "rollback image lacks"):
+            run(request, dev, fake.evidence)
         self.assertEqual(self.docker.switches, [])
-        self.assertEqual(run(request, dev).active_digest, digest("b"))
+        self.assertEqual(run(request, dev).verified_digest, digest("b"))
+
+
+    def test_dev_approval_cannot_reach_the_prod_runtime(self):
+        """Reject a logically valid DEV request before reading approval or state."""
+        fixture = FixtureAdmission(digest("b"), digest("a"), 1)
+        fixture.claim = replace(fixture.claim, stage="dev", dev_evidence_sha256=None)
+        fixture.accepted = None
+        with self.assertRaisesRegex(DirectReleaseHold, "installed runtime"):
+            release_analytics(
+                "dev", fixture.claim.approval_id, state=self.state,
+                admission=fixture, runtime=self.runtime, deployment_enabled=True,
+            )
+        self.assertEqual(self.docker.switches, [])
+        self.assertEqual(list(self.state.iterdir()), [])
+
+
+    def test_immediate_known_container_exit_rolls_back(self):
+        """Recover a confirmed failed candidate with an identifiable stopped container."""
+        fixture = FixtureAdmission(digest("b"), digest("a"), 1)
+        self.docker.exit_digest = digest("b")
+        result = self.release(fixture)
+        self.assertEqual(result.outcome, "rolled_back")
+        self.assertEqual(result.verified_digest, digest("a"))
+        self.assertEqual(self.docker.switches, [digest("b"), digest("a")])

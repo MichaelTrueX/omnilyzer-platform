@@ -28,6 +28,9 @@ from .policy import (
 from .promotion import ANALYTICS_REPOSITORY
 
 
+MAX_APPROVAL_SECONDS = 15 * 60
+
+
 class DirectReleaseHold(RuntimeError):
     """A release cannot safely advance through this operator."""
 
@@ -66,11 +69,15 @@ class Admission(Protocol):
 class Runtime(Protocol):
     """One fixed Analytics service, with no database or ingress mutation."""
 
+    @property
+    def stage(self) -> str:
+        """Return the installed service's fixed target stage."""
+
     def verify_images(self, candidate: str, previous: str) -> None:
         """Require both exact images locally, ready for activation or rollback."""
 
     def observed_digest(self) -> str:
-        """Return the observed digest of the currently running Analytics container."""
+        """Return the observed digest of the sole current Analytics container."""
 
     def activate(self, digest: str) -> None:
         """Replace the fixed Analytics container using the digest already present."""
@@ -81,10 +88,10 @@ class Runtime(Protocol):
 
 @dataclass(frozen=True, slots=True)
 class ReleaseResult:
-    """Return the same durable outcome on replay without another runtime mutation."""
+    """Return the outcome and digest verified when the operation completed."""
 
     outcome: str
-    active_digest: str
+    verified_digest: str
     replayed: bool = False
 
 
@@ -132,6 +139,8 @@ def release_analytics(
     """Serialize one release, consume approval before mutation and fail closed on ambiguity."""
     if deployment_enabled is not True:
         raise DirectReleaseHold("direct Analytics deployment is disabled")
+    if stage != runtime.stage:
+        raise DirectReleaseHold("requested stage differs from the installed runtime")
     fd = os.open(state, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         info = os.fstat(fd)
@@ -144,6 +153,15 @@ def release_analytics(
         return _release_locked(stage, approval_id, state, fd, admission, runtime)
     finally:
         os.close(fd)
+
+
+def _require_current_approval(approval: ReleaseApproval) -> None:
+    """Require a short-lived GO at preflight and again before consuming it."""
+    remaining = approval.expires_at - int(time.time())
+    if remaining <= 0:
+        raise DirectReleaseHold("target approval expired")
+    if remaining > MAX_APPROVAL_SECONDS:
+        raise DirectReleaseHold("target approval expiry exceeds fifteen minutes")
 
 
 def _release_locked(
@@ -170,13 +188,11 @@ def _release_locked(
             if existing[0] != identity:
                 raise DirectReleaseHold("saved approval binding differs")
             return ReleaseResult(existing[1], existing[2], replayed=True)
-        if approval.expires_at <= int(time.time()):
-            raise DirectReleaseHold("target approval expired")
+        _require_current_approval(approval)
         runtime.verify_images(approval.candidate_digest, approval.previous_digest)
         if runtime.observed_digest() != approval.previous_digest or runtime.check() is not True:
             raise DirectReleaseHold("the approved rollback version is not live and healthy")
-        if approval.expires_at <= int(time.time()):
-            raise DirectReleaseHold("target approval expired during preflight")
+        _require_current_approval(approval)
         with journal:
             journal.execute(
                 "INSERT INTO releases VALUES (?, ?, 'in_progress', ?)",
@@ -187,7 +203,7 @@ def _release_locked(
         with journal:
             journal.execute(
                 "UPDATE releases SET outcome = ?, active_digest = ? WHERE approval = ?",
-                (result.outcome, result.active_digest, approval_id),
+                (result.outcome, result.verified_digest, approval_id),
             )
         return result
 

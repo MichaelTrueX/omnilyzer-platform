@@ -101,7 +101,10 @@ serializes one digest switch per host. [Target admission](../../deployment/analy
 uses the original Task013 verification through the installed reviewer,
 a separate signed application-only target approval, and signed DEV functional
 evidence for the identical PROD artifact. The approval binds the current
-rollback digest and has an expiry. Source approval does not grant deployment.
+rollback digest and its original Task013 evidence. It expires within fifteen
+minutes. The installed reviewer must also attest that the rollback release
+was previously accepted on that host. Each deployment requires its own
+target approval.
 
 The disabled [PROD Compose adapter](../../deployment/analytics_direct_compose.py)
 uses the existing isolated, rootless Analytics profile and two locally

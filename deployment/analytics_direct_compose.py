@@ -59,6 +59,11 @@ def _require_prod_runtime() -> None:
 class AnalyticsProdCompose:
     """Constrain Docker operations to the rootless Analytics service."""
 
+    @property
+    def stage(self) -> str:
+        """Bind every invocation of this adapter to PROD."""
+        return "prod"
+
     def __init__(self, functional_probe: Callable[[], bool]) -> None:
         """Require an installed functional probe which owns its authentication."""
         self._functional_probe = functional_probe
@@ -94,22 +99,22 @@ class AnalyticsProdCompose:
             self._image_id(IMAGE_PREFIX + validate_digest(digest))
 
     def observed_digest(self) -> str:
-        """Bind the running container config and image ID to its immutable OCI reference."""
+        """Bind the sole service container to its OCI reference, even after a known exit."""
         container = self._docker(
-            "ps", "--no-trunc", "--filter", f"label=com.docker.compose.project={PROJECT}",
+            "ps", "--all", "--no-trunc", "--filter", f"label=com.docker.compose.project={PROJECT}",
             "--filter", f"label=com.docker.compose.service={SERVICE}", "--format", "{{.ID}}",
         )
         if re.fullmatch(r"[0-9a-f]{64}", container) is None:
-            raise DirectReleaseHold("exactly one running Analytics PROD container required")
+            raise DirectReleaseHold("exactly one Analytics PROD container required")
         details = self._docker(
             "container", "inspect", "--format",
             "{{.Config.Image}} {{.Image}} {{.State.Status}}", container,
         ).split()
-        if len(details) != 3 or details[2] != "running" or not details[0].startswith(IMAGE_PREFIX):
-            raise DirectReleaseHold("running Analytics container identity mismatch")
+        if len(details) != 3 or details[2] not in ("running", "exited") or not details[0].startswith(IMAGE_PREFIX):
+            raise DirectReleaseHold("Analytics container identity or state mismatch")
         digest = validate_digest(details[0].removeprefix(IMAGE_PREFIX))
         if self._image_id(details[0]) != details[1]:
-            raise DirectReleaseHold("running Analytics image ID differs from local signed image")
+            raise DirectReleaseHold("Analytics container image ID differs from local signed image")
         return digest
 
     def activate(self, digest: str) -> None:

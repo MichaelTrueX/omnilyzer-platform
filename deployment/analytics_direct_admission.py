@@ -19,6 +19,8 @@ import subprocess
 
 from .analytics_direct_release import DevAcceptance, DirectReleaseHold, ReleaseApproval
 from .analytics_signed_release_consumer import AnalyticsSignedEvidenceReview
+from .policy import APPROVED_OCI_HOST
+from .promotion import ANALYTICS_REPOSITORY
 
 
 APPROVAL_NAMESPACE = "omnilyzer-analytics-direct-target-v1"
@@ -83,11 +85,13 @@ class SignedAnalyticsAdmission:
 
     def __init__(
         self, review_task013: Callable[[], AnalyticsSignedEvidenceReview], *,
+        review_rollback: Callable[[], AnalyticsSignedEvidenceReview],
         approval: bytes, approval_signature: bytes, owner_signers: bytes,
         dev_receipt: bytes = b"", dev_signature: bytes = b"", dev_signers: bytes = b"",
     ) -> None:
         """Keep signer bytes and signed inputs in memory until verification."""
         self._review_task013 = review_task013
+        self._review_rollback = review_rollback
         self._approval = approval
         self._approval_signature = approval_signature
         self._owner_signers = owner_signers
@@ -102,6 +106,7 @@ class SignedAnalyticsAdmission:
         fields = {
             "scope", "stage", "source_commit", "candidate_digest", "previous_digest",
             "dev_evidence_sha256", "expires_at", "task013_manifest_sha256",
+            "rollback_manifest_sha256",
         }
         signed = _closed_record(self._approval, fields)
         if (
@@ -119,8 +124,19 @@ class SignedAnalyticsAdmission:
             or reviewed.manifest_sha256 != signed.pop("task013_manifest_sha256")
         ):
             raise DirectReleaseHold("the original Task013 manifest differs from approval")
+        rollback_manifest = signed.pop("rollback_manifest_sha256")
         approval = ReleaseApproval(approval_id=approval_id, **signed)
-        return reviewed, approval, self._verify_dev_receipt(approval.stage)
+        dev = self._verify_dev_receipt(approval.stage)
+        rollback = self._review_rollback()
+        expected_previous = f"{APPROVED_OCI_HOST}/{ANALYTICS_REPOSITORY}@{approval.previous_digest}"
+        if (
+            type(rollback) is not AnalyticsSignedEvidenceReview
+            or rollback.manifest_sha256 != rollback_manifest
+            or rollback.image != expected_previous
+            or rollback.source.oci_manifest_digest != approval.previous_digest
+        ):
+            raise DirectReleaseHold("rollback image lacks the approved Task013 evidence")
+        return reviewed, approval, dev
 
     def _verify_dev_receipt(self, stage: str) -> DevAcceptance | None:
         """Require signed real DEV functional evidence for PROD and no surrogate."""
