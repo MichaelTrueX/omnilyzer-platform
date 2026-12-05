@@ -11,6 +11,8 @@ import json
 from pathlib import Path
 import unittest
 import stat
+import tempfile
+from contextlib import ExitStack
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -399,6 +401,118 @@ class RecoveredBootBoundaryTests(unittest.TestCase):
                 self.assertEqual(cfg['reviewed_installed_commit'],m.SHA)
                 with self.assertRaises(AnalyticsInstalledAuthorityError):
                     parse_analytics_executor_service_config(raw.rstrip(b'\n'))
+
+
+class Docker29RecoveryTests(unittest.TestCase):
+    """New exact failed-run recovery; no live source, service or replay mutation."""
+
+    def test_actual_exclusive_archive_and_restore_preserve_bytes_and_deny_collision(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);route=root/'route';route.mkdir();custody=root/'custody';custody.mkdir()
+            pending=route/'slot-retirement.json';pending.write_bytes(b'original-pending')
+            with patch.object(m,'ROUTE',route/'transaction.json'),patch.object(m,'D29_PENDING',pending), \
+                    patch.object(m,'D29_CUSTODY',custody), \
+                    patch.object(m,'D29_PENDING_SHA',hashlib.sha256(b'original-pending').hexdigest()), \
+                    patch.object(m,'checked_read',side_effect=lambda p,**kw:p.read_bytes()):
+                m.d29_move_pending()
+                archive=custody/'original-retirement.uid991.json'
+                self.assertFalse(pending.exists());self.assertEqual(archive.read_bytes(),b'original-pending')
+                pending.write_bytes(b'foreign-current')
+                with self.assertRaises(ValueError):m.d29_move_pending(restore=True)
+                self.assertEqual(pending.read_bytes(),b'foreign-current')
+                pending.unlink();m.d29_move_pending(restore=True)
+                self.assertEqual(pending.read_bytes(),b'original-pending');self.assertFalse(archive.exists())
+                archive.write_bytes(b'foreign-archive')
+                with self.assertRaises(ValueError):m.d29_move_pending()
+                self.assertEqual(archive.read_bytes(),b'foreign-archive')
+                self.assertEqual(pending.read_bytes(),b'original-pending')
+
+    def transaction(self, *, fail_admission=False, fail_restore=False, sync_after_move=False):
+        events=[];states={};files={};archived=False;sync_count=0
+        rows=((Path('/etc/test-one'),b'old-one',b'new-one',0o640,990),
+              (Path('/etc/test-two'),b'old-two',b'new-two',0o640,991))
+        def control(*args):events.append(('control',)+args);states[args[1] if len(args)>1 else 'reload']=args[0]=='start'
+        def replace(path,data,**kw):files[path]=data;events.append(('replace',data))
+        def read(path,**kw):return b'replay' if path==m.REPLAY else files[path]
+        def sha(raw):return m.D29_REPLAY_SHA if raw==b'replay' else hashlib.sha256(raw).hexdigest()
+        def move(*,restore=False):
+            nonlocal archived
+            events.append(('move',restore))
+            if restore and fail_restore:raise OSError('restore denied')
+            archived=not restore
+            if sync_after_move and not restore:raise OSError('rename succeeded; directory fsync failed')
+        def exists(path):return archived and path==m.D29_CUSTODY/'original-retirement.uid991.json'
+        def snapshot(path,data,**kw):events.append(('write',path.name))
+        def admit():
+            events.append(('admission',))
+            if fail_admission:raise ValueError('new source denied')
+        with ExitStack() as stack:
+            patches={'parent_trusted':lambda p:None,'write_exclusive':snapshot,'d29_sync':lambda:events.append(('sync',)),
+                     'd29_records':lambda:b'pending','d29_live':lambda:events.append(('live',)),
+                     'systemctl':control,'active':lambda u:states.get(u,False),'atomic_replace':replace,
+                     'd29_move_pending':move,'d29_selected_admission':admit,'verify_service_selection':lambda p:events.append(('source',p)),
+                     'checked_read':read,'sha':sha}
+            for name,fn in patches.items():stack.enter_context(patch.object(m,name,side_effect=fn))
+            stack.enter_context(patch.object(m.os,'mkdir',side_effect=lambda *a:events.append(('mkdir',))))
+            stack.enter_context(patch.object(Path,'exists',exists));stack.enter_context(patch.object(Path,'is_symlink',return_value=False))
+            try:m.d29_recover(rows,b'pending')
+            except BaseException as e:return events,states,files,e
+        return events,states,files,None
+
+    def test_recovery_snapshots_are_durable_before_stops_and_admission_precedes_start(self):
+        events,states,files,error=self.transaction()
+        self.assertIsNone(error)
+        first_stop=events.index(('control','stop',m.BROKER))
+        self.assertLess(events.index(('sync',)),first_stop)
+        self.assertLess(events.index(('admission',)),events.index(('control','start',m.D29_LOOPBACK)))
+        self.assertIn(('write','RECOVERED_NOT_TASK014_ACCEPTANCE'),events)
+        self.assertEqual(files[Path('/etc/test-one')],b'new-one')
+        self.assertNotIn(('move',True),events)
+
+    def test_new_admission_failure_restores_original_pending_and_quiesces_old_source(self):
+        events,states,files,error=self.transaction(fail_admission=True)
+        self.assertIsInstance(error,ValueError)
+        self.assertIn(('move',True),events)
+        self.assertEqual(files[Path('/etc/test-one')],b'old-one')
+        self.assertFalse(any(states.values()))
+        self.assertIn(('write','ROLLBACK_QUIESCED_WITH_ORIGINAL_PENDING'),events)
+        self.assertNotIn(('write','RECOVERED_NOT_TASK014_ACCEPTANCE'),events)
+
+    def test_rename_followed_by_fsync_error_still_restores_the_archived_pending(self):
+        events,states,files,error=self.transaction(sync_after_move=True)
+        self.assertIsInstance(error,OSError)
+        self.assertIn(('move',True),events)
+        self.assertIn(('write','ROLLBACK_QUIESCED_WITH_ORIGINAL_PENDING'),events)
+
+    def test_incomplete_pending_restore_never_claims_rollback_success(self):
+        events,states,files,error=self.transaction(fail_admission=True,fail_restore=True)
+        self.assertRegex(str(error),'M05_D29_ROLLBACK_UNVERIFIED_HOLD')
+        self.assertIn(('write','ROLLBACK_UNVERIFIED_HOLD'),events)
+        self.assertNotIn(('write','ROLLBACK_QUIESCED_WITH_ORIGINAL_PENDING'),events)
+
+    def test_each_root_admission_failure_stops_before_any_recovery_mutation(self):
+        for failing in ('d29_inputs','d29_sources','d29_records','d29_services','d29_live'):
+            with self.subTest(failing=failing),ExitStack() as stack:
+                stack.enter_context(patch('socket.gethostname',return_value='omnilyzerdev'))
+                for fn in ('getuid','geteuid','getgid','getegid'):
+                    stack.enter_context(patch.object(m.os,fn,return_value=0))
+                stack.enter_context(patch.object(m,'__file__',str(m.OPERATOR)))
+                stack.enter_context(patch.object(Path,'lstat',return_value=SimpleNamespace(
+                    st_mode=stat.S_IFREG|0o500,st_uid=0,st_gid=0,st_nlink=1)))
+                stack.enter_context(patch.object(Path,'exists',return_value=False))
+                stack.enter_context(patch.object(Path,'is_symlink',return_value=False))
+                for name in ('d29_inputs','d29_sources','d29_records','d29_services','d29_live'):
+                    stack.enter_context(patch.object(m,name,side_effect=ValueError('gate denied')
+                                                    if name==failing else None))
+                recover=stack.enter_context(patch.object(m,'d29_recover'))
+                with self.assertRaisesRegex(ValueError,'gate denied'):m.d29_main(['--recover-docker29'])
+                recover.assert_not_called()
+
+    def test_nonroot_new_actions_are_denied_before_any_mutation(self):
+        with patch.object(m.os,'getuid',return_value=1005),patch.object(m.os,'mkdir') as mkdir:
+            for action in ('--preflight-docker29','--recover-docker29'):
+                with self.assertRaises(PermissionError):m.main([action])
+            mkdir.assert_not_called()
 
 
 if __name__=="__main__":

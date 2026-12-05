@@ -1,12 +1,92 @@
 # M05 Task14B P0: DEV-only recovery-aware immutable source cutover
 
-Status: five-file boot cutover completed under explicit owner authority;
-broker and Analytics socket active on baa5/workflow0a11. The separately
-approved fresh Task01447495497410 failed HTTP502 at the stopped private
-Nginx origin before broker/replay. No0.16.1 deployment or live acceptance.
-This document itself grants no root operation, workflow dispatch or PROD change.
+Status: Nginx private origin recovered under explicit owner approval. New
+Task01447496526299 passed real signed admission and replay, but failed UID991
+candidate_stage after stopping historical blue. Active signed0.16.0 still
+serves3141; no0.16.1 installation/acceptance. Exact source correction and a
+bounded root recovery are prepared below; neither is installed/authorized by
+this document. PROD is untouched.
 
-## Actual cutover and first fresh dispatch outcome — 5 December 2026
+## Docker29 failure and next bounded recovery — 5 December 2026
+
+Actual cause: Docker29.8.1 prints a deprecated --time flag warning to **stdout**
+before the full CID. Dormant stop succeeds; strict acknowledgement fails before
+removal. An own empty, networkless, no-port/no-host-volume rootless fixture
+reproduced bad old acknowledgement and exact --timeout acknowledgement, then
+was removed. No actual workload was touched by that qualification.
+
+PR316 runtime `68b8d2aff9010b6d1a956ec2527cd5c15cd45eb3` changes both exact-ID
+stop calls to --timeout. It does not strip stdout, accept warnings as identity,
+weaken signatures or change auth. Its tests model the actual producer warning
+and still reject extra stdout. Locally140PASS/1skip; DEV85/85 directly affected
+candidate/active-state/first-install/stage tests PASS. An attempted broader DEV
+run hit known setgid EPERM in23 temporary replay fixtures; those strict
+fixtures pass locally and were not relaxed. SSH and Desktop Commander have
+separate /tmp namespaces, so the SSH alternative could not access that test
+checkout. These are reported environment limits, not live deployment proofs.
+
+Current protected evidence: original journal SHA284ef19a remains generation2
+switched; retirement SHA256
+`6802dbd556b89397665936e36f8671635779cda29724e9c8003c9ac7fd7749c8`
+is retirement_pending for request
+`a94d95e133dbe394a60b586a22ccfebe746fad83ed10f24b4c2c5b27bb10bfb7`.
+Run47496526299 is executing/spent; no retry. Blue0.15 is stopped/exited0 and
+still present, green0.16 healthy and routed, PG/volume unchanged. Pending
+correctly keeps executor failed and loopback auto-restarting/HOLD. App HTTP200
+alone does not establish recovery. Replay after this failure SHA256
+`0dd19465f271c911d6ad0b011a18be04f90dd3872d869682b9c178dadc80d293`;
+old44890393889 is now absent after normal consume retention, never reset.
+
+The existing PR317 stage now binds68b8, same76-file330f baseline and exactly
+THREE replacements. Manifest `c4db26f55b65d30c6d27e73065105c91affbbdcf6c0abac890a1370d20be66cc`;
+operator `bb1128c79b98507c45ee0eeddde0343600696faa3bed3454dbe660fa3c68d20a`.
+Actual native root read-only76-source qualification PASS; no stage install.
+
+The existing cutover operator additionally offers explicit
+`--preflight-docker29` / `--recover-docker29`, SHA256
+`d7306f10329eca21c4850f2045cab6bef7a5cb11070a6143b9bf469f5bd86f05`.
+All old one-use modes stay historical and cannot be reused. This new mode:
+
+1. Requires exact DEV/root/operator metadata, new staged76-file closure,
+   pinned old baa5/new68b8 four-file delta, unchanged workflow0a11, original
+   root certificate/final receipt, exact failed replay row/hash and pending
+   intent, stopped blue, healthy green and Canary/private rules2/3.
+2. Durably stores all four config preimages and pending/manifest in new
+   root0700 `.m05-docker29-retirement-47496526299` custody before stops.
+   It stops broker/socket/executor/loopback and repeats artifacts/live checks.
+3. Archives the original UID991 retirement file into that root-only custody
+   under the original route-directory flock using Linux RENAME_NOREPLACE;
+   no overwrite/delete of evidence. It performs **no Docker operation**, no DB
+   or replay write. The original stopped blue is retained.
+4. Atomically selects68b8 in the two product configs and two source drop-ins.
+   Targets: both configs `3cbf36a999be57804c02a2ebf8fd706808e23fc832aefcf33fad5ceb7078e468`,
+   broker-dropin `9e71c96d655e90490da05136e4f7a04e66ff970434a373a45c6e03c86a7117b7`,
+   executor-dropin `1660cc45861ea3bd426ff16fa228f038eb94b87d636b3fe36ee5e9f4fb75988c`.
+   It checks the real UID991 source loader/legacy admission before recovering
+   only the known failed units, then starts loopback/socket/broker and checks
+   actual source selection and unchanged signed route/replay.
+5. On failure, it restores all four old files and original pending intent,
+   including rename-success/fsync-failure. Controllers stay **quiesced** on
+   old source with original pending; this is explicitly not healthy service
+   rollback. Incomplete restoration records ROLLBACK_UNVERIFIED_HOLD. No
+   automatic rerun or spent-request revival is permitted.
+
+Deployment of these NEW exact operator/runtime bytes and archive recovery
+requires a new precise owner/policy decision. Before replacing either existing
+root0500 libexec operator, preserve and hash its old bytes (stage64f5b53b and
+cutover3f28c9af) in existing root-only cutover custody. After authorization:
+install exact stage bytes, --check/--stage, install exact recovery bytes,
+--preflight-docker29, then one --recover-docker29, and verify the actual state.
+No in-place edit of installed application source, controller or policy.
+
+A separately approved subsequent Task014 must use a distinct run/JTI and the
+new installed68b8 input. The prepared JSON differs only in that installed
+source field; SHA256 `82d829393e25bdf3269e30646f509af2630ff067ee0d6b72cbd555d1247da2d9`. Same signed
+Task01344025756074/c155 OCI, owner signature, product50540916 and main0a11.
+It is review-only and has not been submitted. PROD remains behind separate
+explicit approval after real DEV acceptance.
+
+## Earlier cutover and first ingress failure — historical evidence
 
 Michael explicitly approved the exact075f157 five-file plan, workflow630db1
 ->0a11 and the same bounded policy-level alternative for author review.

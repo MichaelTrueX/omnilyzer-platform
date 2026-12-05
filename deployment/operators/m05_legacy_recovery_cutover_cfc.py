@@ -12,6 +12,9 @@ Source-only DRAFT, not independently approved or installed for root use.
 The boot mode additionally binds the shared and product workflow authorities
 to exact reviewed main0a11. It requires separate owner authority for that
 rotation and never dispatches a workflow itself.
+The separate Docker29 action admits only failed run47496526299 and needs
+new exact-source/owner authority. It archives pending intent without changing
+replay, performs no Docker operation, and rolls back to quiesced old source.
 """
 from __future__ import annotations
 
@@ -695,8 +698,295 @@ def cutover(originals: tuple[tuple[Path, bytes, bytes, int, int], ...], *,
         raise
 
 
+# Section: one exact Docker29 partial-retirement recovery, never a replay retry.
+D29_SHA = '68b8d2aff9010b6d1a956ec2527cd5c15cd45eb3'
+D29_ROOT = Path('/opt/omnilyzer/deployment/analytics-app-release-' + D29_SHA)
+D29_REVIEW = Path('/home/omnigpt/repos/omnilyzer-platform/.delivery/m05-pr316-recovery-cutover-68b8-20261205/payload')
+D29_HANDOFF = Path('/home/omnigpt/repos/omnilyzer-platform/.delivery/m05-pr316-source-stage-68b8-20261205')
+D29_MANIFEST_SHA = 'c4db26f55b65d30c6d27e73065105c91affbbdcf6c0abac890a1370d20be66cc'
+D29_PENDING = ROUTE.with_name('slot-retirement.json')
+D29_PENDING_SHA = '6802dbd556b89397665936e36f8671635779cda29724e9c8003c9ac7fd7749c8'
+D29_REPLAY_SHA = '0dd19465f271c911d6ad0b011a18be04f90dd3872d869682b9c178dadc80d293'
+D29_REQUEST = 'a94d95e133dbe394a60b586a22ccfebe746fad83ed10f24b4c2c5b27bb10bfb7'
+D29_CUSTODY = Path('/var/lib/omnilyzer/deployment/.m05-docker29-retirement-47496526299')
+D29_BLUE = '227318fc3e8f4a9e2c6b6a6a269f4a2de4052c785ac05014d77a30c93fc4fb47'
+D29_BLUE_IMAGE = 'oci-dev.omnilyzer.ai/omnilyzer/analytics@sha256:6dbdc6319218b19257311d2885e9f697a75fc6066b4eef34068cc8ae6a51c1f1'
+D29_PLAN = (
+    (PLAN[0][0], '33cd898244db3e38c9656711bfa0cdbb674ade669757a94cd269afcbacf5d37a', '3cbf36a999be57804c02a2ebf8fd706808e23fc832aefcf33fad5ceb7078e468', 0o640, 990),
+    (PLAN[1][0], '33cd898244db3e38c9656711bfa0cdbb674ade669757a94cd269afcbacf5d37a', '3cbf36a999be57804c02a2ebf8fd706808e23fc832aefcf33fad5ceb7078e468', 0o640, 991),
+    (PLAN[2][0], PLAN[2][1], '9e71c96d655e90490da05136e4f7a04e66ff970434a373a45c6e03c86a7117b7', 0o644, 0),
+    (PLAN[3][0], PLAN[3][1], '1660cc45861ea3bd426ff16fa228f038eb94b87d636b3fe36ee5e9f4fb75988c', 0o644, 0),
+)
+D29_LOOPBACK = 'omnilyzer-analytics-loopback.service'
+
+
+def d29_inputs():
+    """Closed four-file baa5->68b8 delta; never rotate workflow or other pins."""
+    result = []
+    for name, before, after, mode, gid in D29_PLAN:
+        path = Path(name)
+        parent_trusted(path)
+        old = checked_read(path, uid=0, gid=gid, mode=mode)
+        new = checked_read(D29_REVIEW / name.lstrip('/'), uid=1005, gid=1005, mode=0o400)
+        if sha(old) != before or sha(new) != after:
+            raise ValueError('Docker29 exact preimage/payload mismatch')
+        if name.endswith('.json'):
+            a, b = load_json(old), load_json(new)
+            if (set(a) != set(b)
+                    or {k for k in a if a[k] != b[k]} != {'reviewed_installed_commit', 'source_sha256'}
+                    or a['reviewed_installed_commit'] != SHA
+                    or b['reviewed_installed_commit'] != D29_SHA
+                    or a['expected_workflow_sha'] != BOOT_WORKFLOW
+                    or b['expected_workflow_sha'] != BOOT_WORKFLOW
+                    or set(a['source_sha256']) != set(b['source_sha256'])
+                    or {k for k in a['source_sha256'] if a['source_sha256'][k] != b['source_sha256'][k]}
+                        != {'deployment/analytics_first_install.py'}):
+                raise ValueError('Docker29 unrelated authority delta')
+        elif new != old.replace(str(SOURCE).encode(), str(D29_ROOT).encode()) or old.count(str(SOURCE).encode()) != 1:
+            raise ValueError('Docker29 unrelated service delta')
+        result.append((path, old, new, mode, gid))
+    return tuple(result)
+
+
+def d29_sources(*, staged):
+    """Review user payloads offline, or strictly qualify the staged closed tree."""
+    if type(staged) is not bool:
+        raise ValueError('Docker29 source mode')
+    raw = checked_read(D29_HANDOFF / 'manifest.json', uid=1005, gid=1005, mode=0o400)
+    if sha(raw) != D29_MANIFEST_SHA:
+        raise ValueError('Docker29 manifest changed')
+    m = load_json(raw)
+    if (m['target_commit'] != D29_SHA or m['baseline_commit'] != BASE_SHA
+            or len(m['baseline_files_sha256']) != 76
+            or set(m['replacement_sha256']) != {'deployment/analytics_executor.py', 'deployment/analytics_route_journal.py', 'deployment/analytics_first_install.py'}):
+        raise ValueError('Docker29 source inventory')
+    base = D29_ROOT if staged else Path(OLD_ROOT)
+    parent_trusted(base / 'deployment/analytics_first_install.py')
+    dirs, names = [], []
+    for directory, folders, files in os.walk(base, followlinks=False):
+        for folder in folders:
+            p = Path(directory) / folder
+            st = p.lstat()
+            if not stat.S_ISDIR(st.st_mode) or (st.st_uid, st.st_gid, stat.S_IMODE(st.st_mode)) != (0, 0, 0o755):
+                raise ValueError('Docker29 source directory')
+            dirs.append(p.relative_to(base).as_posix())
+        names.extend((Path(directory) / name).relative_to(base).as_posix() for name in files)
+    if sorted(names) != sorted(m['baseline_files_sha256']) or sorted(dirs) != m['root_directories']:
+        raise ValueError('Docker29 closed source tree changed')
+    for name, expected in {**m['baseline_files_sha256'], **m['replacement_sha256']}.items():
+        replacement = not staged and name in m['replacement_sha256']
+        p = D29_HANDOFF / 'payload' / name if replacement else base / name
+        raw = checked_read(p, uid=1005 if replacement else 0, gid=1005 if replacement else 0,
+                           mode=0o400 if replacement else 0o644, maximum=1048576)
+        if sha(raw) != expected:
+            raise ValueError('Docker29 source hash mismatch')
+
+
+def d29_records():
+    """Bind the exact failed run; no SQLite write, expiry reset or new authority."""
+    if sha(checked_read(ROUTE, uid=991, gid=991, mode=0o600)) != '284ef19a135a519d3412ff2a013ff365eae0f432bd4dd8f689e0681b7c548917':
+        raise ValueError('Docker29 original route changed')
+    pending = checked_read(D29_PENDING, uid=991, gid=991, mode=0o600)
+    if sha(pending) != D29_PENDING_SHA:
+        raise ValueError('Docker29 pending intent changed')
+    v = load_json(pending)
+    if (v['phase'] != 'retirement_pending' or v['request_sha256'] != D29_REQUEST
+            or v['active_container_id'] != LEGACY_CONTAINER
+            or v['dormant_container_id'] != D29_BLUE):
+        raise ValueError('Docker29 failed identity mismatch')
+    if sha(checked_read(CERT, uid=0, gid=991, mode=0o440)) != '32f36a688022d1ceafb2a101682c73c28bcc1470e9c087c92b18336079a1def6':
+        raise ValueError('Docker29 root certificate changed')
+    if sha(checked_read(LEGACY_FINAL_RECEIPT, uid=0, gid=0, mode=0o600, maximum=65536)) != LEGACY_FINAL_RECEIPT_SHA:
+        raise ValueError('Docker29 root release receipt changed')
+    if sha(checked_read(Path(CORE_BROKER_CONFIG), uid=0, gid=990, mode=0o640)) != BOOT_PLAN[-1][1]:
+        raise ValueError('Docker29 shared workflow authority changed')
+    if any(os.path.lexists(str(REPLAY) + suffix) for suffix in ('-wal', '-shm', '-journal')):
+        raise ValueError('Docker29 live replay sidecar')
+    if sha(checked_read(REPLAY, uid=0, gid=992, mode=0o660, maximum=10485760)) != D29_REPLAY_SHA:
+        raise ValueError('Docker29 replay changed')
+    c = sqlite3.connect(REPLAY.as_uri() + '?mode=ro&immutable=1', uri=True)
+    try:
+        if c.execute('SELECT status,executor_request_sha256 FROM consumptions WHERE github_run_id=? AND github_run_attempt=1', (47496526299,)).fetchall() != [('executing', D29_REQUEST)]:
+            raise ValueError('Docker29 spent run state changed')
+    finally:
+        c.close()
+    return pending
+
+
+def d29_services():
+    """Only the observed partial-retirement failure; no generic failed fallback."""
+    for unit, expected in ((BROKER, ('active', 'running', 'success')), (SOCKET, ('active', 'listening', 'success')),
+                           (EXECUTOR, ('failed', 'failed', 'exit-code')),
+                           ('nginx.service', ('active', 'running', 'success'))):
+        r = subprocess.run(('/usr/bin/systemctl', 'show', unit, '-p', 'ActiveState', '-p', 'SubState', '-p', 'Result'), check=True, timeout=10, capture_output=True, text=True)
+        v = dict(x.split('=', 1) for x in r.stdout.splitlines())
+        if set(v) != {'ActiveState', 'SubState', 'Result'} or tuple(v[k] for k in ('ActiveState', 'SubState', 'Result')) != expected:
+            raise ValueError('Docker29 changed service state')
+    r = subprocess.run(('/usr/bin/systemctl', 'show', D29_LOOPBACK, '-p', 'ActiveState', '-p', 'SubState', '-p', 'Result'), check=True, timeout=10, capture_output=True, text=True)
+    v = dict(x.split('=', 1) for x in r.stdout.splitlines())
+    if v not in ({'ActiveState': 'activating', 'SubState': 'auto-restart', 'Result': 'exit-code'}, {'ActiveState': 'failed', 'SubState': 'failed', 'Result': 'exit-code'}):
+        raise ValueError('Docker29 unknown loopback failure')
+    verify_service_selection(str(SOURCE))
+
+
+def d29_live():
+    """Exact stopped blue + healthy signed green and private routes, read-only."""
+    code = ('import sys;sys.path.insert(0,' + repr(str(SOURCE)) + ');'
+            'from deployment.analytics_active_state_review import inspect_analytics_active_state,inspect_dormant_analytics_candidate;'
+            'from deployment.analytics_loopback_guard import _raw_rules;'
+            'a=inspect_analytics_active_state();'
+            'assert a.active_slot=="green" and a.active_image==' + repr(LEGACY_IMAGE) + ' and a.active_container_id==' + repr(LEGACY_CONTAINER) + ';'
+            'inspect_dormant_analytics_candidate(active=a,expected_slot="blue",expected_image=' + repr(D29_BLUE_IMAGE) + ',expected_container_id=' + repr(D29_BLUE) + ');'
+            'assert sorted(r["id"] for r in _raw_rules())==[2,3];print("D29_UNCHANGED_SIGNED_ROUTE_AND_STOPPED_BLUE_PASS")')
+    r = subprocess.run(('/usr/bin/setpriv', '--reuid', '991', '--regid', '991', '--init-groups', '--no-new-privs', '/opt/omnilyzer/deployment/venv/bin/python', '-I', '-B', '-c', code), capture_output=True, text=True, timeout=30)
+    if r.returncode or r.stdout.strip() != 'D29_UNCHANGED_SIGNED_ROUTE_AND_STOPPED_BLUE_PASS':
+        raise ValueError('Docker29 live stopped-slot boundary failed')
+
+
+def d29_selected_admission():
+    """Actual UID991 source loader and legacy admission, without a socket request."""
+    code = ('import os,sys;sys.path.insert(0,' + repr(str(D29_ROOT)) + ');'
+            'os.environ["ANALYTICS_REVIEWED_SUPERVISOR_V2"]="1";'
+            'from deployment.analytics_executor_service_config import load_analytics_executor_service_config;'
+            'from deployment.analytics_route_journal import AnalyticsRouteJournal;'
+            'from deployment.analytics_executor import _review_root_attested_legacy_0160_restart;'
+            's,i=load_analytics_executor_service_config(require_successor=True);'
+            'assert s["reviewed_installed_commit"]==' + repr(D29_SHA) + ' and i["expected_workflow_sha"]==' + repr(BOOT_WORKFLOW) + ';'
+            'j=AnalyticsRouteJournal();'
+            'assert _review_root_attested_legacy_0160_restart(journal=j,intent=j.read(),identities=i) is None;'
+            'print("D29_SELECTED_UID991_READONLY_ADMISSION_PASS")')
+    r = subprocess.run(('/usr/bin/setpriv', '--reuid', '991', '--regid', '991', '--init-groups', '--no-new-privs', '/opt/omnilyzer/deployment/venv/bin/python', '-I', '-B', '-c', code), capture_output=True, text=True, timeout=30)
+    if r.returncode or r.stdout.strip() != 'D29_SELECTED_UID991_READONLY_ADMISSION_PASS':
+        raise ValueError('Docker29 selected UID991 admission failed')
+
+
+def d29_sync():
+    for p in (D29_CUSTODY, D29_CUSTODY.parent, ROUTE.parent):
+        fd = os.open(p, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
+
+def d29_move_pending(*, restore=False):
+    """Durable same-filesystem archival under the original directory flock."""
+    import fcntl
+    fd = os.open(ROUTE.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        archive = D29_CUSTODY / 'original-retirement.uid991.json'
+        src, dest = (archive, D29_PENDING) if restore else (D29_PENDING, archive)
+        if dest.exists() or dest.is_symlink() or sha(checked_read(src, uid=991, gid=991, mode=0o600)) != D29_PENDING_SHA:
+            raise ValueError('Docker29 retirement archive collision or drift')
+        # Linux RENAME_NOREPLACE, matching the existing completion journal's
+        # no-overwrite rule without widening its completion-only helper.
+        import ctypes
+        lib = ctypes.CDLL(None, use_errno=True)
+        rename = lib.renameat2
+        rename.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+        rename.restype = ctypes.c_int
+        if rename(-100, os.fsencode(src), -100, os.fsencode(dest), 1) != 0:
+            raise OSError(ctypes.get_errno(), 'Docker29 exclusive pending rename failed')
+        d29_sync()
+    finally:
+        os.close(fd)
+
+
+def d29_recover(originals, pending):
+    """One approved recovery, with quiesced old-source rollback on failure.
+
+    NO Docker stop/start/remove, DB write, replay update or workflow dispatch.
+    The exact original stopped blue is retained. Failed signed request remains
+    spent; root archives its durable pending intent only before a NEW request.
+    """
+    parent_trusted(D29_CUSTODY)
+    os.mkdir(D29_CUSTODY, 0o700)
+    for i, (_, old, _, _, _) in enumerate(originals):
+        write_exclusive(D29_CUSTODY / ('config-before-' + str(i)), old, gid=0, mode=0o600)
+    write_exclusive(D29_CUSTODY / 'pending-before.json', pending, gid=0, mode=0o600)
+    write_exclusive(D29_CUSTODY / 'manifest.json', json.dumps({'target': D29_SHA, 'spent_run': 47496526299, 'pending_sha256': D29_PENDING_SHA, 'replay_sha256': D29_REPLAY_SHA, 'targets': [str(row[0]) for row in originals]}, sort_keys=True).encode(), gid=0, mode=0o600)
+    d29_sync()
+    try:
+        for unit in (BROKER, SOCKET, EXECUTOR, D29_LOOPBACK):
+            systemctl('stop', unit)
+        if any(active(u) for u in (BROKER, SOCKET, EXECUTOR, D29_LOOPBACK)):
+            raise ValueError('Docker29 controllers not stopped')
+        if d29_records() != pending:
+            raise ValueError('Docker29 changed preimage after stop')
+        d29_live()
+        d29_move_pending()
+        for path, _, new, mode, gid in originals:
+            atomic_replace(path, new, gid=gid, mode=mode)
+        systemctl('daemon-reload')
+        d29_selected_admission()
+        for unit in (EXECUTOR, SOCKET, D29_LOOPBACK):
+            systemctl('reset-failed', unit)
+        for unit in (D29_LOOPBACK, SOCKET, BROKER):
+            systemctl('start', unit)
+        if not all(active(u) for u in (D29_LOOPBACK, SOCKET, BROKER)):
+            raise ValueError('Docker29 recovered controllers not active')
+        verify_service_selection(str(D29_ROOT))
+        d29_live()
+        if sha(checked_read(REPLAY, uid=0, gid=992, mode=0o660, maximum=10485760)) != D29_REPLAY_SHA or D29_PENDING.exists() or D29_PENDING.is_symlink():
+            raise ValueError('Docker29 replay or archived intent changed')
+        write_exclusive(D29_CUSTODY / 'RECOVERED_NOT_TASK014_ACCEPTANCE', D29_SHA.encode(), gid=0, mode=0o600)
+        d29_sync()
+    except BaseException:
+        try:
+            for unit in (BROKER, SOCKET, EXECUTOR, D29_LOOPBACK):
+                systemctl('stop', unit)
+            for path, old, _, mode, gid in originals:
+                atomic_replace(path, old, gid=gid, mode=mode)
+                if checked_read(path, uid=0, gid=gid, mode=mode) != old:
+                    raise ValueError('Docker29 rollback config mismatch')
+            archive = D29_CUSTODY / 'original-retirement.uid991.json'
+            if archive.exists() or archive.is_symlink():
+                d29_move_pending(restore=True)
+            d29_records()
+            systemctl('daemon-reload')
+            verify_service_selection(str(SOURCE))
+            if any(active(u) for u in (BROKER, SOCKET, EXECUTOR, D29_LOOPBACK)):
+                raise ValueError('Docker29 rollback controllers not quiesced')
+            write_exclusive(D29_CUSTODY / 'ROLLBACK_QUIESCED_WITH_ORIGINAL_PENDING', D29_SHA.encode(), gid=0, mode=0o600)
+            d29_sync()
+        except BaseException as error:
+            try:
+                write_exclusive(D29_CUSTODY / 'ROLLBACK_UNVERIFIED_HOLD', D29_SHA.encode(), gid=0, mode=0o600)
+                d29_sync()
+            except BaseException:
+                pass
+            raise RuntimeError('M05_D29_ROLLBACK_UNVERIFIED_HOLD') from error
+        raise
+
+
+def d29_main(argv):
+    if argv not in (['--preflight-docker29'], ['--recover-docker29']):
+        raise ValueError('Docker29 unsupported operation')
+    import socket
+    if socket.gethostname() != 'omnilyzerdev' or (os.getuid(), os.geteuid(), os.getgid(), os.getegid()) != (0, 0, 0, 0):
+        raise PermissionError('Docker29 exact DEV root required')
+    st = OPERATOR.lstat()
+    if Path(__file__) != OPERATOR or (st.st_uid, st.st_gid, stat.S_IMODE(st.st_mode), st.st_nlink) != (0, 0, 0o500, 1) or not stat.S_ISREG(st.st_mode):
+        raise PermissionError('Docker29 operator not root installed')
+    if D29_CUSTODY.exists() or D29_CUSTODY.is_symlink():
+        raise ValueError('Docker29 one-use custody exists')
+    originals = d29_inputs()
+    d29_sources(staged=True)
+    pending = d29_records()
+    d29_services()
+    d29_live()
+    if argv == ['--preflight-docker29']:
+        print('M05_D29_RECOVERY_PREFLIGHT_PASS', D29_SHA)
+        return
+    d29_recover(originals, pending)
+    print('M05_D29_RECOVERY_PASS_NOT_TASK014_ACCEPTANCE', D29_SHA)
+
+
 def main(argv: list[str]) -> None:
     """Allow only root preflight and one irreversible tracked source cutover."""
+    if argv in (["--preflight-docker29"], ["--recover-docker29"]):
+        return d29_main(argv)
     if argv not in (["--preflight"], ["--switch"], ["--preflight-boot"], ["--switch-boot"]):
         raise ValueError("unsupported operation")
     if (os.getuid(), os.geteuid(), os.getgid(), os.getegid()) != (0, 0, 0, 0):
