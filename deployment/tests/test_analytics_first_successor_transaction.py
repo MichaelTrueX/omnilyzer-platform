@@ -25,6 +25,8 @@ from contextlib import ExitStack
 from dataclasses import replace
 from io import StringIO
 import hashlib
+import ctypes
+import errno
 import os
 import stat
 import threading
@@ -1562,6 +1564,24 @@ class OrdinaryCommittedRestartTests(ReplayTestCase):
         self.journal.record_completed_release(
             self.raw,"b"*64,replay_guard=self.guard)
         self.assertIsNotNone(self.journal.read_completed_release(self.request_hash))
+
+    def test_unsupported_rename_removes_own_pending_without_publication(self):
+        self.journal.record_execution(self.raw, "b" * 64)
+        self.guard.finish_execution("jti-1", **self.binding)
+        proofs = Path(self.journal._directory) / "executions"
+        before = {p.name: p.read_bytes() for p in proofs.iterdir()}
+        class Rename:
+            def __call__(self, *args):
+                ctypes.set_errno(errno.EOPNOTSUPP)
+                return -1
+        class Library:
+            renameat2 = Rename()
+        with (patch("deployment.analytics_route_journal.ctypes.CDLL", return_value=Library()),
+              self.assertLogs("deployment.analytics_route_journal", level="WARNING") as logs,
+              self.assertRaises(Exception)):
+            self.journal.record_completed_release(self.raw, "b" * 64, replay_guard=self.guard)
+        self.assertIn(f"errno={errno.EOPNOTSUPP}", logs.output[0])
+        self.assertEqual({p.name: p.read_bytes() for p in proofs.iterdir()}, before)
 
     def test_failed_cleanup_keeps_final_receipt_unchanged_and_holds(self):
         self.finish()
