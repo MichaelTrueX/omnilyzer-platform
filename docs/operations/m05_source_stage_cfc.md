@@ -61,3 +61,7 @@ The root operator now binds manifest dded55ab8a8773c74ba5ac909628cf266849b1e09c6
 ## Current verified source candidate - 4 December 2026
 
 Earlier target fcd56406 is superseded. Current staged source is de66cb459eaeb801e52e8346643dacb98b9d61dc with exact 76-file manifest SHA256 b08bfb4d8d2c4217e4c5be252ee0a4b9ea14aade8a4ede01999171637341955c. Replacement analytics_route_journal.py SHA256 e7c2e79cda8b58b7958482872d31597cc477dad79960bd87e88f6e61493b4e6a. This is source-only. The original root provenance acceptance is not valid for updated code; repeat read-only native root verification after independent review.
+
+## Current source correction (5 December 2026)
+
+The earlier status and hashes above are historical. The reviewed source candidate is `d4366d8f4352690173d9452223e84827b102be70`, with manifest SHA256 `c634ca71eac56e76560e53d30fac3148c41158bd283677c626254f0e78d98a9c`. This is source-only and grants no root action. Current DEV availability is documented in Issue #281.
