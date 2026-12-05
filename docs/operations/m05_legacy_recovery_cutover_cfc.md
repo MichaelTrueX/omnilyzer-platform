@@ -2,6 +2,138 @@
 
 Status: SOURCE ONLY, DRAFT, INDEPENDENT M04 ROOT QA OUTSTANDING. This document does not authorize any root operation, source switch, Task014 retry or PROD change.
 
+## Current native diagnosis and supervisor correction — 5 December 2026
+
+The availability statements below are historical. Authorized read-only SSH as
+`trust`, with root reading protected files and `runuser -u omnilyzer-executor`
+for UID991 checks, now works. No access-policy change or owner-relayed output
+is needed. No protected file, service, network endpoint or replay was changed.
+
+The installed supervisor (SHA256
+`e6db998859197bf3454a183ca4c26fc9e80787e5ad4cc82f90b4d37bb4d1e57c`)
+imports `analytics-app-candidate` and requires first-successor schema3.
+Actual executor and broker configs are schema4, both SHA256
+`de054fbc2f54c35835ed53d91aa2caa5da965d4a619db3e9f6c909c94598d4cc`,
+selecting immutable source `330f3255f0067b9ddbe30d50466830bd71a55a11`.
+The candidate loader rejects these bytes; the selected 330f loader accepts
+them as UID991. This is an observed admission failure before route checks.
+The exact original incident sequence causing the present drift is unproven.
+
+A separate live mismatch remains. Both exact signed-image containers are
+running and Docker-healthy, and the 330f guard verifies their immutable
+images, identities and isolation. However, dynamic addresses differ from
+root-retained OAT and the still unchanged generation2 switched journal:
+
+| Endpoint | Current address | Journal/OAT address |
+| --- | --- | --- |
+| original blue, CID `227318fc3e8f4a9e2c6b6a6a269f4a2de4052c785ac05014d77a30c93fc4fb47` | 172.20.0.2 | 172.20.0.3 |
+| signed 0.16.0 green, CID `c160029c449cbdf37f35515dd25e5e2235cdeb08f3eebe6525fee17d2d839432` | 172.20.0.3 | 172.20.0.4 |
+| PostgreSQL, CID `89db499012330af299626cb625347c13ef1b3c6851e6f60bb3a8e454a8be121d` | 172.20.0.4 | no database address authority in the route journal |
+
+All three endpoints use dynamic IPAM on the same existing internal bridge.
+RootlessKit reports only the unchanged Canary 3020 rule, no 3141 or 3142.
+The journal raw SHA256 is
+`284ef19a135a519d3412ff2a013ff365eae0f432bd4dd8f689e0681b7c548917`.
+Root OAT `returned016.json` still records the same generation2 journal and
+its raw SHA256 is `db9db5123b576a7dff560728e00f2b2ada060d83716478b2b65ef057716cd3f5`.
+Root OAT `result.json` records historical database/replay preservation PASS;
+that historical test is not acceptance of the current outage.
+
+The root final receipt is present as root:root 0600, single-link, with the
+expected SHA256 `e1efe4109156c6c0116a806dc287f7edbd6e828973db77f2fe4f6d2ceaa5d341`.
+The legacy completion certificate is absent (`FileNotFoundError`), so recovery
+cutover's separate certificate prerequisite is genuinely outstanding. The
+immutable read-only SQLite query shows the old successful run 43838827603
+absent after normal retention and failed run 44890393889 still `consumed`.
+Replay bytes before/after the query match SHA256
+`25b33412928392786fc547a1b97b683e94eb650567508b6bd9ffdc454e651a35`;
+no WAL, SHM or rollback-journal sidecar was present. No replay reset is needed
+or allowed. PostgreSQL still mounts the original named volume
+`omnilyzer-analytics-pg16-dev` read/write and admin-secret bind read-only;
+Docker reports no configured database health result; a bounded `pg_isready`
+probe returned accepting connections. A verified restorable
+database recovery point has not been established by these inspections.
+
+The proposed supervisor correction selects schema3's fixed candidate or
+schema4's exact SHA-named root from bounded, single-link, root:991 0640
+configuration, verifies root-owned ancestors and invokes the existing full
+source loader before observing routes. It rejects preloaded product modules
+and a changed source selection. Ordinary monitoring follows either slot in
+the validated journal without requiring a retired dormant container. It
+retains exact endpoint, route inventory, Canary, readiness and liveness
+checks; ordinary mode never restores a route, even at startup.
+
+The corrected script SHA256 is
+`5beeb389202fdca0ecefb445ae3bbec0af1f951c077651666ff24bad87ee5495`.
+A hash-checked, uninstalled copy was evaluated with Python `-I -B` as actual
+host UID991 (Python 3.12.3, outside the systemd service namespace):
+`_root_approved_sources()` PASS, `ordinary=True`; `_snapshot()` HOLD
+`journal image/endpoint drifted`, as required. This fixes source admission
+only. It is not an installed change or independent approval. The PR316 app
+archive, manifest and PR317 source-stage pins remain unchanged.
+
+Source regression: `umask 000; python3 -m unittest
+deployment.tests.test_analytics_loopback_guard
+deployment.tests.test_analytics_dev_activation_inputs
+deployment.tests.test_analytics_executor_service_bootstrap` passed 108 tests
+on michael-laptop, Python 3.14. This includes 13 focused supervisor tests;
+the logged bootstrap denials are expected negative cases. The earlier test
+invocation named a nonexistent `test_analytics_executor_service_config` module
+and failed discovery after its other 82 tests passed; the corrected command
+above includes the actual config/loader tests in the bootstrap test module.
+Native tests and source review are developer evidence, not independent QA.
+
+### Bounded maintenance proposal; no execution authorization
+
+The existing four-file cutover cannot recover this boot state and must not
+be run unchanged: broker/socket are inactive and loopback auto-restarts;
+the operator requires the specifically recorded earlier failed units and
+healthy signed 0.16.0 loopback. Do not broaden that assertion to arbitrary
+inactive services merely to pass.
+
+A reviewed recovery must preserve the journal/OAT and original three CIDs,
+image digests, database volume, secrets and aliases. Restoring the proven
+blue `.3` and green `.4` endpoints necessarily also moves the PostgreSQL
+endpoint currently occupying `.4`. Its database credentials use the existing
+DNS alias `omnilyzer-analytics-pg16-dev:5432`; no credential or schema change
+is proposed. `.2` can be proposed as the database's new reserved address,
+but is not claimed as a previously authorized historical address.
+
+Before any mutation, the exact reviewed operator must verify the three-CID
+closed network inventory, network identity, isolation and health, actual
+loaded service definitions, all protected source/config preimages, journal
+and replay hashes, database volume identity and usable recovery evidence.
+It must preserve durable root-only before-images including IPAM and aliases,
+the existing supervisor bytes and complete prior service states. Reject an
+extra endpoint or changed state. Database queries must be read-only and
+bounded; no tenant records or credentials go into output.
+
+The proposed transaction is a bounded private DEV interruption: stop the
+loopback restart loop and both app containers, gracefully stop PostgreSQL,
+restore only these endpoints to the reviewed static allocation on the same
+bridge, start the same database container and verify health/DNS, then start
+the same app containers and verify their exact image identities and health.
+Install only the separately reviewed supervisor bytes with a durable backup;
+restore the single exact private signed-green 3141 route while preserving
+Canary, then start that supervisor and verify its loaded source plus health.
+Do not start broker/socket until their separate reviewed recovery conditions
+are met. No Compose recreation, image pull, database migration or replay write.
+
+Any failure must stop promotion, preserve the failing afterstate and restore
+the original endpoint/IPAM/alias assignments and exact supervisor bytes from
+the durable preimages, returning the three original containers to their
+prior running state and private routes/services to their recorded baseline.
+A partial or unverified rollback is HOLD, never an automatic retry. Actual
+rollback acceptance is still missing; this plan is not a tested root operator.
+
+Michael Trust Hansen owns approval of the exact database-affecting DEV
+maintenance scope and recovery assets. The separately accountable independent
+reviewer for the exact source/operator remains unassigned; author tests and
+Michael's acceptance of author review do not claim independence. No new
+Task014 or PROD is authorized by this proposal. Next execution requires the
+reviewed exact operator, owner permission and verified rollback prerequisite;
+the consumed run 44890393889 remains immutable.
+
 ## Proven root afterstate and target
 
 Root-native owner output identified current broker and executor JSON SHA256, both de054fbc2f54c35835ed53d91aa2caa5da965d4a619db3e9f6c909c94598d4cc. The old protected installer module SHA256 is cc7dfd7fb022a01772bb2f18fd1705f6e4f15e706903e4b47c8833b7d7f9ac5b. Two currently selected systemd drop-ins SHA256 are 43bcd3234c8428cedd5d4bda06db3a0b4144c1275ca2121230046affe4f89342 (broker) and fa635a6d8321cf202487aca19abafaf20f62af38f9f9fb5d55892b7b82511ea6 (executor).
