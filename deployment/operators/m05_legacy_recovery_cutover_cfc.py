@@ -785,6 +785,32 @@ def d29_sources(*, staged):
             raise ValueError('Docker29 source hash mismatch')
 
 
+    # The live read-only observer below imports current baa5, never unpinned
+    # user source. Rehash its entire closed root before that first import.
+    current_expected = {**m['baseline_files_sha256'], **m['replacement_sha256']}
+    current_expected['deployment/analytics_first_install.py'] = m['baseline_files_sha256']['deployment/analytics_first_install.py']
+    parent_trusted(SOURCE / 'deployment/analytics_active_state_review.py')
+    meta = SOURCE.lstat()
+    if not stat.S_ISDIR(meta.st_mode) or (meta.st_uid, meta.st_gid, stat.S_IMODE(meta.st_mode)) != (0, 0, 0o755):
+        raise ValueError('Docker29 current source root metadata')
+    current_names, current_dirs = [], []
+    for directory, folders, files in os.walk(SOURCE, followlinks=False):
+        for folder in folders:
+            p = Path(directory) / folder
+            meta = p.lstat()
+            if not stat.S_ISDIR(meta.st_mode) or (meta.st_uid, meta.st_gid, stat.S_IMODE(meta.st_mode)) != (0, 0, 0o755):
+                raise ValueError('Docker29 current source directory')
+            current_dirs.append(p.relative_to(SOURCE).as_posix())
+        for name in files:
+            p = Path(directory) / name
+            relative = p.relative_to(SOURCE).as_posix()
+            if relative not in current_expected or sha(checked_read(p, uid=0, gid=0, mode=0o644, maximum=1048576)) != current_expected[relative]:
+                raise ValueError('Docker29 current source changed before observation')
+            current_names.append(relative)
+    if sorted(current_names) != sorted(current_expected) or sorted(current_dirs) != m['root_directories']:
+        raise ValueError('Docker29 current source closure changed')
+
+
 def d29_records():
     """Bind the exact failed run; no SQLite write, expiry reset or new authority."""
     meta = ROUTE.parent.lstat()
