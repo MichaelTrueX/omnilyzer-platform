@@ -167,3 +167,10 @@ of the Task013 evidence and OCI artifact, a reviewed separate synthetic
 database and secret custody, an installed DEV admission authority, and
 specific permission to install and start that pilot. Functional acceptance
 must use the existing Workspace and report journey with the test account.
+
+[The release-pinned handoff check](../../deployment/analytics_direct_pilot_evidence.py)
+accepts the exact OCI manifest bytes and the original Task013 evidence archive.
+It reuses the existing owner-source, Sigstore and OCI verifiers, and requires
+the published 0.16.1 run, product commit and digest to match. The existing
+OCI signature verifier still requires authorized read access to Zot.
+A successful review is evidence for the separate DEV pilot GO.
