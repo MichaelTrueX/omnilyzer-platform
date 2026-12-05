@@ -25,6 +25,7 @@ import sqlite3
 import stat
 import subprocess
 import sys
+import threading
 
 # This source is imported by unprivileged unit tests, but is EXECUTED
 # only after a root-only, immutable, real on-host installation. Never make
@@ -282,33 +283,53 @@ assert v.active_image=={LEGACY_IMAGE!r}
 assert v.active_container_id=={LEGACY_GREEN!r}
 print('M05_LEGACY_UID991_ACTIVE_IMAGE_ROUTE_PASS')
 """
-    # Do not copy untrusted subprocess output to the journal or terminal.
-    # Anonymous memory-backed output avoids writing files during preflight.
-    with os.fdopen(os.memfd_create("m05-probe-diagnostic", os.MFD_CLOEXEC), "w+b") as diagnostic:
+    # Drain both child pipes while retaining at most 4097 bytes per stream.
+    # Excess output is discarded; no untrusted bytes are printed or written
+    # to disk. The subprocess deadline still bounds the overall operation.
+    out_read, out_write = os.pipe2(os.O_CLOEXEC)
+    err_read, err_write = os.pipe2(os.O_CLOEXEC)
+    samples = [bytearray(), bytearray()]
+    def drain(fd, sample):
+        try:
+            while True:
+                chunk = os.read(fd, 8192)
+                if not chunk:
+                    break
+                sample.extend(chunk[:max(0, 4097 - len(sample))])
+        finally:
+            os.close(fd)
+    readers = [threading.Thread(target=drain, args=(fd, sample), daemon=True)
+               for fd, sample in zip((out_read, err_read), samples)]
+    for reader in readers:
+        reader.start()
+    try:
         proc=subprocess.run(
             ["/usr/bin/setpriv", "--reuid","991","--regid","991","--groups","992",
              "--no-new-privs", _PYTHON,"-I","-B","-c",script],
             env={"PATH":"/usr/bin:/bin","LANG":"C.UTF-8","HOME":"/nonexistent",
                  "ANALYTICS_REVIEWED_SUPERVISOR_V2":"1"},
-            stdout=subprocess.PIPE,stderr=diagnostic,text=True,timeout=35,
-            check=False,
+            stdout=out_write,stderr=err_write,timeout=35,check=False,
         )
-        if proc.returncode != 0 or proc.stdout.strip() != "M05_LEGACY_UID991_ACTIVE_IMAGE_ROUTE_PASS":
-            diagnostic.seek(0)
-            sample = diagnostic.read(4096)
-            stderr_present = bool(sample)
-            # Never echo child-controlled text. Report only an allowlisted
-            # exception class marker from the bounded sample.
-            categories = (b"PermissionError", b"FileNotFoundError", b"TimeoutError",
-                          b"OSError", b"ValueError", b"AssertionError")
-            category = next((name.decode("ascii") for name in categories
-                             if name + b":" in sample), "unknown")
-            if os.getuid() == 0 and os.geteuid() == 0:
-                print("M05_ROOT_DIAGNOSTIC operation=uid991_route_probe "
-                      f"returncode={proc.returncode} stderr_present={int(stderr_present)} "
-                      f"category={category}",
-                      file=sys.stderr, flush=True)
-            _fail()
+    finally:
+        os.close(out_write)
+        os.close(err_write)
+        for reader in readers:
+            reader.join(timeout=1)
+    if any(reader.is_alive() for reader in readers):
+        _fail()
+    expected = b"M05_LEGACY_UID991_ACTIVE_IMAGE_ROUTE_PASS"
+    if (proc.returncode != 0 or len(samples[0]) > 4096
+            or bytes(samples[0]).strip() != expected):
+        sample = bytes(samples[1])
+        categories = (b"PermissionError", b"FileNotFoundError", b"TimeoutError",
+                      b"OSError", b"ValueError", b"AssertionError")
+        category = next((name.decode("ascii") for name in categories
+                         if name + b":" in sample), "unknown")
+        if os.getuid() == 0 and os.geteuid() == 0:
+            print("M05_ROOT_DIAGNOSTIC operation=uid991_route_probe "
+                  f"returncode={proc.returncode} stderr_present={int(bool(sample))} "
+                  f"category={category}", file=sys.stderr, flush=True)
+        _fail()
 
 
 def _require_same_certificate_filesystem() -> None:
