@@ -1,12 +1,12 @@
 """File: services/identity/config/urls.py
 Purpose: Existing confidential OIDC routes, exact CSRF-checked formative POST
     and signed-session Native lesson, stage-help and protected-media GETs.
-Related: services/identity/identity_bff/{views,formative}.py,
+Related: services/identity/identity_bff/{views,formative,school_admin_views}.py,
     services/identity/config/settings.py, Sumlaude S01 NGINX ingress,
     Sumlaude S03 PR #366 source-pinned student reveals.
 """
 from django.urls import path
-from identity_bff import views, formative, guardian
+from identity_bff import views, formative, guardian, school_admin_views
 
 urlpatterns = [
     path("auth/login", views.login),
@@ -21,6 +21,10 @@ urlpatterns = [
     path("auth/guardian-continue", views.guardian_continue),
     path("auth/refresh", views.refresh),
     path("auth/logout", views.logout),
+    # School admin routes remain unavailable until their separate release flag.
+    path("auth/school-admin", school_admin_views.activate),
+    path("api/valoria/school-admin/organizations/<uuid:organization_id>/programs/<uuid:program_id>/curriculum",
+         school_admin_views.curriculum),
     # Canonical same-page public lesson gate requires a signed, paired Native
     # context. The old app-host /api/valoria/context path remains unchanged.
     path("api/valoria/context", formative.canonical_context),

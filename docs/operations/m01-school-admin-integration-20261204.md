@@ -1,0 +1,698 @@
+<!--
+File: docs/operations/m01-school-admin-integration-20261204.md
+Purpose: Record the joined M01/S03 administrator contract, actual DEV
+         test evidence, exact dependencies and remaining activation conditions.
+Related: services/identity/identity_bff/{school_admin,school_admin_views,views}.py;
+         services/identity/config/{settings,urls}.py;
+         services/identity/tests/{test_school_admin,run_school_admin_pg16}.py;
+         docs/adr/0003-keycloak-bff-and-native-authentication.md.
+-->
+
+# M01 STR-015 school administrator integration
+
+
+## Separate DEV realm startup option | 5 December 2026
+
+Use the existing private Keycloak provider and the separate issuer
+`https://truexdevelopment.tail52e570.ts.net/realms/omnilyzer-school-admin-dev`
+for the dedicated school administrator pilot. The application source is
+`830f0d5abbf253b604fe404d086ba9ef2fad3c45`. The private client remains
+`sumlaude-school-admin-dev`, with PKCE S256 and the single callback
+`https://school-admin-dev.localhost:18444/auth/callback`.
+
+The source-only renderer
+[`services/identity/ops/render_school_admin_dev_realm.py`](../../services/identity/ops/render_school_admin_dev_realm.py)
+produces the credential-free startup document
+`omnilyzer-school-admin-dev-realm.json` for Keycloak's standard
+read-only import directory. The client and three synthetic users are disabled.
+S03 school authority remains off until its separate verification and approval.
+
+The [draft Compose overlay](../../services/identity/ops/school_admin_dev_realm.compose.review.yaml)
+adds the rendered JSON as a second read-only import mount next to the
+existing realm file. The rendered file must exist beside the base Compose
+file before a reviewed operator uses the overlay. A missing source file
+is a configuration error. Validate the combined Compose configuration
+against the existing provider definition before authorizing a startup.
+
+A disposable Keycloak 26.7.2 and PostgreSQL 16.15 test imported the separate
+realm and verified signed logins in both realms. It also verified that the
+existing synthetic realm kept its signing keys and subject during the import.
+A repeat startup preserved both identities and both sets of signing keys.
+Keycloak skips realm startup imports when that realm already exists. If the
+dedicated name is present on the target, pause the install and reconcile the
+existing identity before approving a configuration change.
+
+For persistent DEV, review the exact Keycloak image, existing database
+volume, private route and original provider configuration before running any
+startup change. Record a restorable PostgreSQL checkpoint and confirm the
+current input realm identity. After separately authorized installation, verify
+both live issuers and the original realm's existing signing keys before any
+school administrator client activation. Receive the authorized session-store
+DBA readback and provision the restricted Django session store under its
+existing reviewed procedure. M01 and S03 then verify the three synthetic
+subjects on the permanent issuer before Phase B. This entry records a candidate
+and laboratory evidence. It grants no deployment or realm activation authority.
+
+The December 4 entries below refer to the earlier shared-issuer candidate.
+
+### Local rollback checkpoint for stopped private DEV Keycloak
+
+[The private DEV checkpoint operator](../../services/identity/ops/keycloak_private_dev_checkpoint.py)
+has separate plan, rehearsal and capture commands. The plan binds the local
+host, the existing stopped volume, base Compose bytes, the current pinned
+PostgreSQL image and the exact operator file. The rehearsal creates its own
+synthetic PostgreSQL volume and checks a real networkless recovery.
+
+Persistent capture is a separate local root operation tied to the approved
+plan SHA256 and an installed root-only operator. Require an exclusive
+maintenance interval with the provider stopped and no other volume consumer.
+The operator checks native clean shutdown, reads the existing volume through
+a read-only mount, and stores the archive in root-only local custody. It tests
+recovery in an isolated scratch volume against the original realm name. A
+verified receipt includes the archive SHA256. Preserve a failed attempt directory
+without a verified receipt for the authorized operator to examine. A failed
+attempt requires a fresh approved decision before another capture. Review the
+receipt before any private provider import. This checkpoint does not establish
+TLS, verify live signing keys or authorize Keycloak activation.
+
+## Current result, 4 December 2026
+
+**Joined BFF source and synthetic PostgreSQL/Django validation complete.
+S03 Phase A restricted unbound DEV transport is now installed and verified.
+Provider qualification remains HOLD. BFF and school administration remain
+inactive, with no real school provisioning.** See the current final section;
+earlier target plans below are historical.
+
+M01 owns the existing confidential Python BFF integration; S03 owns the
+database implementation in [PR389](https://github.com/MichaelTrueX/SHSLearningStudio/pull/389).
+The [latest S03 handoff](https://github.com/MichaelTrueX/SHSLearningStudio/blob/309626ca67cc1fa0b918fa49bb5a85d555a2d555/docs/sumlaude/str015/S03-STR015-NATIVE-CURRICULUM-HANDOFF.md#4-december-2026-database-bound-administrator-identity-and-operation)
+supersedes M01's initial independent SQL review candidate and the earlier
+actor-supplied adapter. The overlapping M01 SQL candidate is removed; never
+install it. No applied migration108-110 is amended or replayed.
+During integration S03 renamed its unapplied migration111 to 116, leaving the
+Git blob identical and reserving 111-115 for the guardian/calendar lineage.
+The persistent joined DEV lineage has now received the separately approved 108/116 schema-only operation. See the actual target preflight below.
+
+Exact inputs:
+
+- Omnilyzer main: `0a11c9475c94a819cd6b9464dc9b25075fb9d68d`.
+- Prior M01 PR320 source: `57da95cf29af2a1306efdd80cd3c73d680c3bee0`.
+- S03 PR389: `309626ca67cc1fa0b918fa49bb5a85d555a2d555`.
+- S03 migration116 Git blob: `397b2880c3e64944a7779c21b39875351dca09dc`.
+- Extracted exact SQL116 administrator block SHA256:
+  `a42c957b71062228332a320f1a5b4000a7863a2fe583baa911a0d9284572087a`.
+
+[Canonical platform Issue238](https://github.com/MichaelTrueX/omnilyzer-platform/issues/238)
+records ownership. [ADR0003](../adr/0003-keycloak-bff-and-native-authentication.md)
+remains accepted: server-held encrypted OAuth credentials, opaque Secure
+HttpOnly host-only cookie, PostgreSQL sessions, exact Origin and session CSRF.
+No localStorage/bearer migration, new IdP, learner role inference, framework,
+JavaScript service or dependency is introduced.
+
+## User journey and HTTP contract
+
+A signed-in account with a separately reviewed, active S03 adult administrator
+binding and actual school membership can select one organization/programme.
+Known minor/guardian learner states are denied. Learner admission is not an
+administrator credential, and no real adult status is inferred from login.
+
+Both new POST routes require exact HTTPS app.sumlaude.com, the existing Django
+session cookie, exact Origin and the masked token from GET /auth/csrf in
+X-CSRFToken. No actor, role, identity or trusted authorization assertion is
+accepted from browser data. Resource UUIDs select scope only.
+
+| Route | Contract |
+| --- | --- |
+| POST `/auth/school-admin` | Exactly organizationId and programId. Refresh/verify the same OIDC identity, obtain the existing S03 capability, rotate session key/CSRF; return schoolAdmin, csrfResetRequired, expiresAt. |
+| POST `/api/valoria/school-admin/organizations/{organizationId}/programs/{programId}/curriculum` | Strict existing status/create/publish/adopt/upgrade request. Return only the validated operation result. |
+
+Fetch a fresh CSRF token after activation/refresh. Successful application
+responses are private/no-store JSON. Existing middleware rejection formats
+remain unchanged. No OAuth token, admin secret or digest reaches browser JSON.
+
+## S03 database and session contract
+
+Use the **same dedicated restricted PostgreSQL login** for issue, resolve,
+execute and revoke, because SQL116 binds the session digest to session_user.
+No separate M01 issuer role or second session schema exists. A 32-byte random
+server-held secret is encrypted in the existing Django session; SHA256 digest
+as lower-case hex is supplied to S03. The full verified issuer/subject is
+retained server-side for exact revocation, including failure compensation.
+
+| Function in sumlaude_auth | Arguments |
+| --- | --- |
+| issue_school_admin_session | issuer, subject, digest, org UUID, program UUID, expiry |
+| resolve_school_admin_session | digest, issuer, subject, org UUID, program UUID |
+| execute_school_admin_curriculum | same scope, action, JSONB payload, proof |
+| revoke_school_admin_session | digest, issuer, subject |
+
+BFF selects `sumlaude_curriculum_admin_api` using SET LOCAL ROLE within a
+single READ COMMITTED transaction and checks actual role/login/table/column
+privileges. S03 independently checks role memberships, raw access,
+database/schema privileges and temporary objects. The operation resolves and
+locks the current actor, signs the existing SQL110 proof, calls the SQL116
+gateway, validates its JSON response, rechecks expiry/authority, then commits.
+SQL116 resolves again before/after SQL110. Direct old SQL110 wrapper execution
+is not granted to the dedicated capability. A missing binding is denied.
+
+The exact five payloads/HMAC scopes match the S03 handoff, including
+deterministic UTF8 changesText, stable create operation ID nonce, and null
+overlay for adoption. No client actor is trusted. The current Python status
+projection accepts nullable effectiveFrom as allowed by SQL109.
+
+BFF holds the actual Django session row lock across session writers, including
+CSRF/middleware persistence. Old POSTs and delayed GET/outer middleware saves
+cannot restore stale CSRF. Logout, provider rejection, replacement and learner
+admission transitions revoke the admin capability. Before a revocation attempt,
+the local context is explicitly persisted as blocked so an unsuccessful
+revocation cannot allow old admin access through BFF once the product DB
+returns; the exact scope is retained for a retry. If identity DB persistence itself fails, the request fails, but both independent remote revocations are still attempted. Neither failure skips the other; bounded session expiry still limits exposure if the stores are unavailable. No guarantee of instantaneous remote IdP revocation
+or cross-database atomic commit is made.
+
+Failed final identity-session save/commit compensates new admin issuance and
+discards the success cookie. Session lifetime remains at most 600 seconds
+and may not outlive the identity deadline or S03 binding expiry.
+
+## Configuration and operation
+
+| Setting | Requirement |
+| --- | --- |
+| SUMLAUDE_SCHOOL_ADMIN_ENABLED | Defaults to 0. Exact 0/1 only. |
+| SUMLAUDE_SCHOOL_ADMIN_DSN | One separately provisioned restricted login, not the learner issuer. |
+| SUMLAUDE_SCHOOL_ADMIN_KEY_HEX | Separate 32-byte server-only SQL110 HMAC key; lower-case hex. |
+| OIDC_ISSUER | Exact existing Omnilyzer issuer when enabled. |
+
+SQL116 owns schema and privileges; do not install the deleted M01 SQL
+candidate or provision the former M01-specific issuer DSN. S03 DBA/security
+review must accept the actual dedicated login, key custody and adult binding.
+No secrets, login, membership or actual identity have been created.
+
+## Actual validation
+
+Executed as unprivileged omnigpt on omnilyzerdev, in the existing isolated
+M01 worktree. The previous 15-test integration used the obsolete M01 SQL
+candidate; **the following joined evidence supersedes it**.
+
+| Check | Observed result |
+| --- | --- |
+| Final focused regression | 130/130 passed (24 new browser/input cases plus existing identity/adult/guardian/formative/canonical-host modules). |
+| Real PostgreSQL16.15 joined tests | 17/17 passed, exit0, including all five actions, denied old wrappers, consumed digest, different dedicated login, missing/revoked adult declaration, and transaction/replay/expiry negatives. |
+| Race tests | Actual session/link/user/member/school/program/legacy-role locks and expiry rollback. |
+| Django persistence | Actual real DB final-save and deferred COMMIT failures revoke newly issued admin capability; stale CSRF tests passed. |
+| Local failure behavior | Failed provider-refresh revocation leaves blocked local context; retry logout succeeds once the mocked DB becomes available. |
+| Cleanup | Disposable PG16 cluster stopped and removed. |
+
+M01 harness uses the exact pinned SQL109/110 and **exact administrator block**
+from SQL116 in the existing reduced synthetic schema. It does not substitute
+a rewritten admin resolver. The fixture's legacy shs_app NOLOGIN grants
+are removed to reflect the standalone runtime. The full SQL116 learner-preview
+migration and CURRENT35 production-like chain are S03's separate evidence.
+Keycloak and the old learner issuer are mocked in M01 HTTP scenarios; the
+admin SQL, restrictions, Django sessions, CSRF, locks, effects and rollback
+are real. These are joined synthetic results, not independent acceptance or
+real DEV login/UAT. Prior broad-suite run had two unrelated PermissionErrors
+in unchanged optional offhost-backup CLI tests and one skip; a fully green
+broad suite is not claimed.
+
+Reproduce using the existing pinned identity requirements and verified
+PostgreSQL16.15 runtime:
+
+```bash
+# From services/identity:
+python -m unittest discover -s tests -p test_school_admin.py -v
+# From repo root:
+python services/identity/tests/run_school_admin_pg16.py \
+  --postgres-bin /absolute/path/to/postgresql/16/bin \
+  --source-root /absolute/path/to/pinned/s03-inputs
+```
+
+The harness accepts only the unprivileged DEV hostname and a private fresh
+socket-only cluster. It has no DSN argument targeting existing services.
+
+## CodeRabbit review and corrections (4 December 2026)
+
+The configured external automated review of fc2fd7aac8701a71415e7215deabc8e6956b2a31
+returned 12 findings: one major and eleven minor. All twelve were assessed
+against the actual source and addressed in the same PR:
+
+- Both independent administrator and learner revocations are attempted, even
+  if the other fails. A failed identity-session marker save still attempts
+  both revocations and returns controlled 503, not a false logout success.
+- Explicit Django UpdateError handling and sanitized phase/SQLSTATE diagnostics
+  avoid unhandled errors or disclosure of private parameters.
+- Disposable QA: exact PG16.15 token, safe socket path alphabet, clean inherited
+  PG environment, actual transport and data-directory check, direct tracking
+  and bounded shutdown of the owned postmaster; preserve failed startup logs.
+- Race QA: always release/join workers and restore shared scope, schedule
+  expiry after confirmed advisory wait with bounded test-only timeout, check
+  independent overlay/audit counts in addition to receipts, and prove the
+  actual deferred COMMIT trigger fired using a nontransactional sequence.
+
+Final developer-run evidence: 130/130 focused regression tests (24 direct
+school-admin cases), 17/17 real PG16 integration tests on the verified
+SQL116 administrator block, clean disposable shutdown. The prior broad
+suite limitation remains. This is not independent acceptance of the new
+commit; the review findings and developer remedies are separate evidence.
+
+## Actual persistent DEV prerequisite and read-only preflight
+
+[S03 recorded the authorized schema-only 108/116 install](https://github.com/MichaelTrueX/SHSLearningStudio/pull/389#issuecomment-7400466047)
+on truexdevelopment, exact S03 HEAD 792c1d371bb94725abbd804b19fc4d8c946ab2c2.
+SQL116 and the four-function contract remain byte-identical. Existing
+schema-only approval does not authorize a new credential, identity or route.
+Do not replay 108/116.
+
+M01 independently checked the actual target using metadata-only Docker
+inspect and an explicit read-only PostgreSQL transaction. Observed:
+
+- Existing container sumlaude-s03-dev-pg16, exact ID
+  20a599bfa4c606f4199b904a0d8be888ca5da3f32c0a6dbc957df10bddee54a6,
+  volume sumlaude-s03-dev-pg16-data, running, network none, zero host ports.
+  Only existing database volume and secret-file mounts; no host socket mount.
+- sumlaude_learning, PostgreSQL 160015, actual Unix-domain owner connection,
+  unix_socket_directories=/var/run/postgresql, listen_addresses=* inside
+  the network-none container. Both existing local HBA rules use peer.
+- Existing sumlaude_curriculum_admin_api is NOLOGIN, NOINHERIT,
+  NOSUPERUSER, NOBYPASSRLS, NOCREATEROLE, NOCREATEDB, NOREPLICATION.
+  Zero role memberships and no database TEMPORARY/CREATE privilege.
+- Zero users, organizations, programmes, school-admin bindings/sessions and
+  curriculum HMAC keys. Proposed dedicated DEV BFF login absent.
+- No host BFF/Keycloak service or 18740/18741/18080/18443 listener.
+  The prior private Keycloak DEV custody directory and prior local HTTPS QA
+  fixture paths exist; discovery at 127.0.0.1:18080 returned no connection.
+  No credentials were read. Host PostgreSQL listens on loopback 5432.
+
+## Proposed single private DEV activation scope (not authorized or installed)
+
+M01 proposes the smallest transport compatible with the installed S03 target:
+co-locate the existing Python BFF test runtime with the isolated database on
+the already authorized truexdevelopment DEV execution host. Keep the database
+network-none with no published TCP port. The BFF must never receive Docker
+socket access, sudo, owner credentials, PostgreSQL data-volume access, or
+a production secret. Reuse the existing BFF and Keycloak QA mechanism, not
+an independent IdP or a new product runtime.
+
+The current container has no host socket mount. A reviewed, owner-approved
+replacement of this exact container configuration with the same pinned image
+and data volume plus a **dedicated local Unix socket directory mount** is
+therefore proposed. No schema replay. Before replacement, verify image,
+volume, target identity and full stopped-service/rollback conditions, take
+a private checkpoint and verify restoration of the original configuration.
+Do not expose the database volume to the application, weaken filesystem
+permissions, use /proc namespace traversal, or publish a database port.
+Re-attest the new container identity against the same DEV environment row
+and volume; the historical consumed 108/116 receipt remains immutable.
+Only a dedicated nonroot DEV BFF identity may traverse the new socket directory.
+
+DBA provisioning contract for this exact target:
+
+1. Proposed login sumlaude_school_admin_dev_bff has LOGIN, NOINHERIT,
+   NOSUPERUSER, NOBYPASSRLS, NOCREATEROLE, NOCREATEDB, NOREPLICATION; only
+   CONNECT on sumlaude_learning and the existing NOLOGIN
+   sumlaude_curriculum_admin_api membership without ADMIN OPTION.
+   Never grant table/column privileges, owner/learner/identity-issuer
+   memberships, TEMP, schema CREATE or old SQL110 wrapper EXECUTE.
+   Use the same login for all four S03 calls. A reviewed exact local HBA
+   SCRAM-SHA-256 rule and nonpublic socket custody are required. Preserve
+   the existing two peer rules. Verify wrong user/password, learner role,
+   direct old wrapper and raw data/key denial. If existing privileges or
+   configuration do not match, stop; no general permission expansion.
+2. Generate fresh DEV-only SCRAM credentials and 32-byte HMAC key once
+   inside the approved operator's private process. The database owner
+   installs the matching existing key row; the BFF receives only its own
+   DSN and key through protected 0600 runtime custody, never Git, chat,
+   command arguments, stdout, or shared learner-service configuration.
+   Verify the server's password and statement/error logging behavior
+   before secret-bearing operations. Reuse the existing protected
+   environment-file model. A separate dedicated DEV identity-session
+   database/login on existing loopback PostgreSQL owns only Django
+   session storage, never S03 product authority.
+3. Populate only reviewed synthetic fixtures in this empty isolated target:
+   two synthetic organizations/programmes, two distinct adult admins for
+   the same school (author and independent publisher), another-school or
+   unbound identity for denial, and the minimum curriculum/adoption fixtures.
+   Obtain their exact issuer/full subject from actual verified DEV OIDC
+   accounts, not fabricated subject values or production accounts. The
+   DBA-controlled identity-link insertion records synthetic-only adult
+   declaration evidence, scoped memberships and short expiry; no real
+   student, guardian, school, or production account is involved. Exact
+   fixture IDs, SQL, HBA bytes, image/mount, receipt and cleanup plan
+   must be pinned by the reviewed operator before any write.
+4. Reuse the earlier real local Keycloak HTTPS QA fixture (currently
+   stopped/unverified at runtime), a separately scoped confidential DEV
+   client, and an exact private HTTPS product origin/callback with a
+   distinct cookie host from the issuer. Verify actual TLS and PKCE/state/
+   nonce, no production callback or shared secret, no certificate bypass.
+   The source currently pins production app.sumlaude.com and production
+   issuer; a narrowly guarded DEV-only configuration and private route
+   must be reviewed before starting a real browser. Do not globally
+   relax production origin/issuer validation, modify public DNS, or route
+   test credentials to live login. The existing QA fixture paths alone
+   are not proof of a working IdP.
+5. After the same-scope independent review and explicit DEV-only operation
+   authorization, verify actual private browser login, current school
+   authorization, status/create/publish/adopt/upgrade with synthetic
+   data, cross-school denial, revocation/logout, persistence and rollback.
+   Keep PROD unchanged. On stop, disable the DEV flag, revoke synthetic
+   bindings/sessions and remove access/key through reviewed recovery;
+   stop the private BFF and restore original socket/container configuration
+   if the transport is withdrawn. Never delete existing schema receipts or
+   reuse consumed digests.
+
+S03 DBA/QA is the existing target custodian: verify only this actual
+transport/provisioning risk and supply the exact source-bound operator
+packet; M01 owns the BFF-side DEV configuration and integration, S01 owns
+the UI. No execution is implied by this plan. The proposed transport is a
+material scope decision beyond the previous schema-only authorization.
+No actual credential, key, binding, route, flag, socket mount, service,
+container or PROD was changed by the read-only preflight.
+
+## Corrected second review and isolated DEV BFF configuration
+
+CodeRabbit's incremental review of 4142907c8dcbea559d2ef5064c551c88f3d0cb19
+resolved the original 12 threads and raised five additional minor findings.
+The local correction records only sanitized identity-session failure category
+and SQLSTATE, preserves private database logs on a failed suite, tracks
+successful revoker startup before join, refuses the next race case unless
+both workers stopped and shared scope was restored, and uses a bounded
+test-only pause/idle budget consistent with the lock observer's deadline.
+Production transaction deadlines are unchanged.
+
+The same PR now contains the explicit config.school_admin_dev_settings
+entrypoint and config.school_admin_dev_urls route set. The DEV settings
+require nonroot truexdevelopment, a separate explicit DEV approval flag,
+exact product origin https://school-admin-dev.localhost:18444 and exact
+existing DEV issuer
+https://truexdevelopment.tail52e570.ts.net/realms/omnilyzer-dev,
+client sumlaude-school-admin-dev. The private callback is /auth/callback;
+successful login redirects to /school-admin/. The private host and port
+are exact, not an arbitrary alternate-host allowlist.
+
+The separate host-only Secure HttpOnly session cookie and existing
+session-bound CSRF are retained. Production settings do not accept the
+private origin; the normal production school-admin issuer pin is unchanged.
+The private URL set excludes all learner issuance, guardian, formative,
+and generic Native routes. The learner DSN is a disabled placeholder.
+The DEV identity session DB and login must be m01_school_admin_dev_identity
+on loopback; the S03 capability login must be sumlaude_school_admin_dev_bff
+on the proposed /run/sumlaude-school-admin-dev Unix socket only. Inherited
+PG environment options are rejected. These exact connection identifiers
+are a proposed deployment contract, not evidence of provisioned credentials.
+
+Final source QA, after both the five review remedies and the isolated
+settings change: 134/134 focused regressions including the four dedicated
+configuration/browser tests, 17/17 real PostgreSQL16.15 integration tests,
+clean disposable shutdown. Final regression log SHA256
+77625e1cf00905169f84da96059b987ff89db98509332d0496490a2a24ac6526;
+final PG16 log SHA256
+50984ec258fe0977e00ab02785a856de5b585cbd751345361de5a512e7688903.
+The four configuration tests exercise actual middleware and route
+resolution with mocked OIDC and DB boundaries. The real PG tests use
+synthetic records and exact reviewed SQL; neither establishes real
+Keycloak/browser acceptance of the intended persistent DEV target.
+
+## Remaining delivery conditions
+
+- Review the exact corrected source without self-approval. The prior
+  schema-only 108/116 install remains accepted and must not be replayed.
+- S03 DBA/QA must approve and deliver the exact socket-only target
+  configuration, restricted login, synthetic bindings and key-custody
+  operation already requested in PR389. The proposed private DEV settings
+  now define exact application connection identifiers. No source-review
+  result, provisioning authority or changed container is implied.
+- On truexdevelopment, the existing DEV Keycloak custody is present but
+  its listener is absent; the inspected host Python environment lacks
+  Django, Authlib, psycopg and Gunicorn. Stage the pinned existing runtime
+  without credentials, use the reviewed private provider/client and TLS
+  setup, and activate only after the exact operation is approved.
+- M01 and S01 verify the actual signed-provider browser journey, all five
+  curriculum actions and cross-school/revocation/logout negatives. No
+  reachable browser preview is claimed yet. PROD promotion requires
+  separate explicit owner authorization.
+
+The existing server-held token/session architecture and ADR0003 remain
+unchanged. This is not permission to change production credential storage.
+
+
+## Post117 private provider preparation - source-only HOLD (4 December 2026)
+
+Migration117 is installed exactly once. S03 PR389 comment7402339968,
+HEAD f64e4201660a205cdd159ef56a38c6730df2932f, records actual disposable
+post117 schema restore and 8/8 grouped socket and recovery controls.
+Do not replay 108/116/117. The persistent target has not received
+administrator credentials, socket transport or synthetic bindings.
+
+The bounded private Keycloak preparation candidate is
+services/identity/ops/school_admin_private_provider.py, with
+tests/test_school_admin_private_provider.py. Its scope is the existing
+private DEV provider and volume, one new disabled confidential
+PKCE-S256 client and three disabled synthetic accounts (author,
+reviewer, unbound). There are no new real user accounts, privileges,
+public routes or S03 data writes. Disabled accounts are not verified
+OIDC subjects and must not be bound to S03 before ordinary signed
+provider login verification.
+
+Initial seven focused tests and nine unchanged provider tests passed.
+The attempted actual disposable Keycloak test was rejected by the
+execution safety control before running. No test container was started.
+The rejection must not be circumvented or retried through another
+execution mechanism. Separate non-authoring Codex source review of
+initial operator SHA256 361456cf6b0d53a0692e93719056bd2eaaa96204eb9446e83d867518f02786a6
+returned SOURCE REVIEW HOLD: project pin, actual volume/network binding,
+realm import/preservation, inherited application roles, and exact
+startup input binding. It also identified unverified Keycloak client
+scope and password metadata API assumptions.
+
+Author source corrections explicitly pin Compose project, remove realm
+import/mount from the candidate startup, bind startup snapshots to
+the approved plan, verify actual mounted volume/network, compare
+preexisting client and user inventory, check effective roles for all
+clients and password credential metadata. The corrected nine focused
+tests and nine existing provider tests passed. They are offline unit
+tests, not actual Keycloak API or live-provider proof.
+
+**Live apply is hard-disabled with LIVE_QUALIFICATION_REQUIRED even
+for an exact owner SHA.** No independent approval of the corrected
+source, real Keycloak qualification or authority to enable it is
+claimed. No generated live credentials, service, provider objects,
+actual subjects, S03 binding or PROD changes. The previously reviewed
+BFF implementation remains unchanged. The provider candidate is
+retained in the existing draft PR as source development only. Obtain
+legitimate actual provider qualification and separate review before
+any activation authorization; do not bypass the denied execution.
+
+
+## Installed Phase A and private BFF service candidate - 4 December 2026
+
+[S03 Phase A actual owner execution and readback](https://github.com/MichaelTrueX/SHSLearningStudio/pull/389#issuecomment-7403524765)
+supersedes the transport plans above. S03 HEAD
+7183de7b8202ff8d0d37c7a27e516aa1e511aa31 and corrected operator SHA256
+b95580210a09e10603559ea54366a263b10daf2b76d91cb19f3a49fef11fee09.
+The owner completed the reviewed resume operation after the original
+Docker default false/null representation mismatch, without replaying
+the SQL attempt. S03 verified exact schema, restricted role, one HMAC
+row, no users/bindings/sessions, original volume and socket custody.
+No repeat approval or operation for 108/116/117 or Phase A.
+
+M01 actual metadata-only verification on truexdevelopment, processes
+2078355 and 2078415: service account sumlaude-school-admin-dev UID/GID
+60017, only its own group, nologin, /nonexistent home; root-owned mode0700
+/etc and /var/lib dedicated directories; /run socket directory mode02710
+UID70/GID60017. The unprivileged operator cannot stat the protected socket
+entry; that permission denial is expected, not evidence of a missing socket.
+No credential or root-only receipt values were read. The original exact
+container is stopped, replacement 067d6e174ee92d21c90bc9f42057002c8505cddd278d7a9a552ba6ea2eba051d
+running, both restart=no, network none and zero published ports.
+Host PostgreSQL loopback5432 remains present. BFF service not found/inactive,
+protected /opt runtime absent and Keycloak project stopped.
+
+The inactive source template
+services/identity/sumlaude-school-admin-dev.service.review connects that
+actual Phase A service identity to the existing tested BFF application
+commit eacd4d33f7c0a2387aaa840a88b3c513d88e5c74. The application bytes
+are unchanged. The unit must NOT execute from the operator's private
+staging directory or with the operator's Docker/sudo group privileges.
+Its future reviewed root-owned immutable release path is
+/opt/sumlaude-school-admin-dev/releases/eacd4d33f7c0a2387aaa840a88b3c513d88e5c74;
+the existing user-owned runtime is only an inactive candidate. At deployment,
+verify a root-controlled exact source/runtime manifest, rebuild the pinned
+venv at the final path, and never execute a mutable user-owned environment
+as root. Neither root installation nor session DB provisioning is part
+of this source increment.
+
+Systemd must consume S03's existing root-only db.env directly, retaining its
+exact SUMLAUDE_SCHOOL_ADMIN_DSN and SUMLAUDE_SCHOOL_ADMIN_KEY_HEX entries.
+Do not copy or disclose that file. Future separately reviewed root-only
+identity.env supplies only DJANGO_SECRET_KEY, TOKEN_FERNET_KEY,
+IDENTITY_PG_DATABASE, IDENTITY_PG_USER, IDENTITY_PG_PASSWORD,
+IDENTITY_PG_HOST, IDENTITY_PG_PORT for the exact dedicated session store;
+oidc.env supplies only OIDC_CLIENT_SECRET for the dedicated verified DEV
+client. Fixed module/host/origin/issuer and route scope remain in source.
+Environment files are mandatory, with exact key allowlists at eventual
+installation. The unit checks the effective settings module, requires
+Phase A verification markers, no recovery marker, socket and separate
+owner-approved-go marker; these file checks alone are not authorization
+or verification of receipt contents. The final reviewed local operator
+must check actual Phase A/Phase B/provider evidence, all credential custody
+and TLS/proxy configuration before creating any activation marker.
+
+The existing loopback Gunicorn, Django checks, read-only service sandbox
+and disabled access logging pattern are reused. No sudo, Docker access,
+public listener, automatic service restart or boot activation. Restart=no
+is deliberate because the current DEV socket is ephemeral and the S03
+replacement also requires explicit controlled restart. No new provider,
+framework, product database, dependency or public ingress is introduced.
+
+Developer validation: five focused private DEV tests (one new unit
+contract test plus the existing four) PASS, process1990668 exit0.
+Systemd255 syntax validation process2083191 exit0 used the exact unit
+with only the future executable and working directory paths replaced
+by the existing staged runtime paths. No manager load/start was attempted.
+This is source-level syntax, not installed runtime or independent release
+acceptance. Unit SHA256
+d94a78cfd8642bbf490dca7ef23cd204574d4ceabf5bc57532de25cab21ce48d.
+The new template has not received independent final deployment review.
+Existing 134/17 application test evidence is retained without a full
+rerun for this config-only delta.
+
+The earlier provider candidate's five fixes have a separate bounded
+Codex static SOURCE REVIEW PASS (PR320 comment7402706865), but actual
+provider qualification did not run after execution denial. Preserve the
+hard-disabled provider apply and never bypass that denial. No legitimate
+actual-provider QA evidence or assigned authorized execution operator is
+available to this chat. Required next: actual source-bound provider QA
+evidence; then complete the private verified synthetic identities and
+S03 Phase B, reviewed session-store and TLS/runtime activation, and the
+joined browser acceptance. No new service, credentials, binding, user,
+route or PROD change performed by M01.
+
+
+## Actual Django session-store migration qualification - 4 December 2026
+
+This increment is separate from the denied actual-provider test. No
+provider execution, identity assertion, password retrieval, live
+activation or workaround is attempted. The Product Owner appointed
+this M01 conversation as the responsible Keycloak test operator; see
+Issue238. Ownership is resolved, but the execution restriction remains.
+
+The earlier reduced PostgreSQL administrator integration harness created
+its session table manually. Qualify the actual pinned Django6.1 migration
+footprint before the separate session database is installed on the existing
+host PostgreSQL. Reuse the existing reviewed production session-only
+permission pattern (ops/bff_session_db_prepare.py) and the same existing
+disposable socket-only QA harness. Do not run the production operator
+against DEV or introduce a new identity stack.
+
+Read-only actual host metadata process2131580, truexdevelopment: existing
+PostgreSQL16.15 cluster 16/main online on loopback5432, BFF inactive/not
+installed, S03 nonprivileged UID/GID60017 and protected config/socket
+directory ownership retained. No root-only credential file, database
+catalog, role password, or HBA value read. Host role/database collision,
+actual TCP/SCRAM and cross-database access remain unverified.
+
+The existing tests/run_school_admin_pg16.py now supports
+--session-store-only, which loads no S03 fixture or actual provider.
+It creates a fresh test database and role with the exact intended name
+m01_school_admin_dev_identity inside the existing isolated disposable
+cluster. Migrate as the fixture owner using actual common Django6.1 apps
+with feature flags OFF and an example.invalid issuer. Require exactly
+three owner-controlled public tables and three expected Django migration
+records. Grant the separate nonowner, no-membership, NOINHERIT runtime
+role only CONNECT, schema USAGE and SELECT/INSERT/UPDATE/DELETE on
+django_session. Test actual denial of other Django table reads, schema
+CREATE, TEMP and TRUNCATE. A fresh Django runtime subprocess with synthetic
+values exercises existing Fernet token envelopes, save, reload across a
+closed connection, rotation with old key invalidation, update and flush,
+then checks the table is empty.
+
+Reproduction on the authorized unprivileged omnilyzerdev worktree:
+    .qa/venv/bin/python -B services/identity/tests/run_school_admin_pg16.py \
+        --postgres-bin "$PWD/.qa/pg-root/usr/lib/postgresql/16/bin" --session-store-only
+
+Actual developer process2098276 exit0, PG16.15, Django6.1, psycopg3.3.4:
+M01_ACTUAL_DJANGO_SESSION_MIGRATIONS_PASS tables=3 migrations=3;
+M01_REAL_SESSION_RUNTIME_DML_ONLY_PASS;
+M01_REAL_DJANGO_SESSION_ENCRYPTION_PERSIST_ROTATE_DELETE_PASS;
+M01_HOST_TCP_SCRAM_AND_CROSS_DATABASE_HBA_NOT_QUALIFIED;
+DISPOSABLE_CLUSTER_STOPPED. Clean private scratch disposal after success.
+
+The fixture's private owner-only Unix socket uses trust authentication;
+it does not qualify actual host SCRAM or HBA. Importantly, revoking
+PUBLIC privileges on the new database alone does not establish denial
+of connections to OTHER databases that retain PUBLIC CONNECT. Before
+real installation, verify the exact existing local PostgreSQL HBA and
+require a narrowly scoped database-and-role-specific SCRAM allow rule
+and rejection of this login on other databases/transports, without
+changing unrelated database access or weakening authentication. Verify
+the actual role/DB is absent and all existing services are preserved,
+prepare the protected separate identity.env and owner-controlled schema,
+and prove positive/negative connection and grants in the approved local
+operation. This test is not a live installation operator or approval.
+No persistent database/service/credential/identity mutation. No changes
+to production settings, the existing 17-test S03 gateway suite, the
+provider candidate or its hard-disabled apply. The new fixture is
+developer evidence and has not received independent review.
+
+S03 Phase B qualification now also verifies the actual current adoption
+pin after upgrade/replay and denial of newly signed gateway requests
+after session revocation, with no new writes. See PR389 comment7407640655,
+tested fixture commit 645bf9aa2efd3f09ab7689c115678950197ff41f and later
+doc-only HEAD ac618c17fceb2c3aae1f4e2aeb07ae4acdd8411e. Independent
+S03 changed-risk QA is still pending. No live Phase B, verified OIDC
+subjects, provider qualification or browser acceptance is implied.
+
+
+## Session-store SCRAM and database isolation qualification - 4 December 2026
+
+The previous socket-only/trust limitation is superseded for the disposable
+session-store fixture only. The existing --session-store-only mode uses
+a private owner-only Unix socket for DBA setup and a new ephemeral IPv4
+loopback TCP port for the restricted runtime login. The existing gateway
+fixture retains socket-only transport. No actual host configuration changed.
+
+The test uses the exact intended role/database, a role-specific HBA prefix
+allowing SCRAM only on the intended database via IPv4 loopback, explicit
+rejection on other databases and socket/other transports, and a separate
+generic loopback SCRAM fallback for an unrelated synthetic control login.
+The unrelated postgres database deliberately retains PUBLIC CONNECT.
+Two fresh synthetic credentials remain private. The test requires explicit
+wrong-password, cross-database and socket rejection, not merely timeout.
+Positive TCP login is bound to the actual fixture database, loopback port
+and postmaster start time. Actual Django migrations, limited session DML,
+Fernet envelope persistence, rotation and flush run over real SCRAM.
+
+Actual developer process2102521 exit0:
+M01_DISPOSABLE_SCRAM_WRONG_PASSWORD_CROSS_DB_SOCKET_DENIAL_PASS;
+M01_ACTUAL_DJANGO_SESSION_MIGRATIONS_PASS tables=3 migrations=3;
+M01_REAL_SESSION_RUNTIME_DML_ONLY_PASS;
+M01_REAL_DJANGO_SESSION_ENCRYPTION_PERSIST_ROTATE_DELETE_PASS;
+M01_DISPOSABLE_SESSION_STORE_SECRET_LOG_CHECK_PASS;
+M01_ACTUAL_HOST_HBA_AND_INSTALLATION_NOT_QUALIFIED;
+DISPOSABLE_CLUSTER_STOPPED.
+No generated fixture password was found in the checked server log.
+IPv6 and replication rejection rules were syntax-checked, not exercised
+with actual IPv6/replication connections.
+
+Targeted default regression process2103560 confirms original gateway
+fixture remains socket-only, read-only HBA metadata query syntax is
+accepted on the disposable PG16.15 instance, and clean shutdown.
+No repeated full gateway suite; no independent review of the new delta.
+
+Actual host metadata process2133084: truexdevelopment PG16/main online;
+existing HBA file protected mode0640, PostgreSQL owned; ordinary host
+account could not read it or establish its own-role catalog connection.
+No secret or actual HBA content was read. Do not try other identities
+or bypass the privilege boundary. A proposed documentation edit with
+a local DBA command example was rejected by the remote command control;
+the executable example is omitted, not rerouted.
+
+Remaining actual session-store prerequisites: trusted local DBA read-only
+evidence of exact cluster and HBA identity/hash, valid existing HBA rule
+parse, absence of intended database/role, current authentication and
+logging policy. Then review the narrowly scoped install/recovery operation
+that preserves unrelated access, root-owned runtime, separate session
+database and identity environment. No actual installation authorization
+or root action requested by this qualification. No provider execution
+or retry, no actual credentials, new live DB, service, root or PROD
+mutation. Keycloak qualification remains blocked and live provider apply
+remains hard-disabled. M01 is the appointed responsible operator.
