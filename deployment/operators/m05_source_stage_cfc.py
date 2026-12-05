@@ -3,7 +3,7 @@
 
 Purpose: Stage precisely one new immutable 76-file Task014 Analytics DEV source
          generation from an independently reviewed installed root baseline.
-Related: PR316 HEAD 68b8d2aff9010b6d1a956ec2527cd5c15cd45eb3,
+Related: PR316 HEAD cd3f1904baac54ba7d58fdb06223ce5fd4465ad2,
          existing analytics_isolated_source_install.py root importer,
          .m05-ordinary-dev-review-handoff-330f-20261121/manifest.json,
          .m05-ordinary-dev-cutover-330f-20261121.py.
@@ -21,15 +21,15 @@ import sys
 
 # Section 1: exact audited source targets and pinned user-owned review bytes.
 BASE = "330f3255f0067b9ddbe30d50466830bd71a55a11"
-COMMIT = "68b8d2aff9010b6d1a956ec2527cd5c15cd45eb3"
+COMMIT = "cd3f1904baac54ba7d58fdb06223ce5fd4465ad2"
 PARENT = Path("/opt/omnilyzer/deployment")
 ROOT = PARENT / ("analytics-app-release-" + BASE)
 DEST = PARENT / ("analytics-app-release-" + COMMIT)
 OPERATOR = Path("/usr/local/libexec/omnilyzer-m05-ordinary-source-stage-cfc.py")
 SCRATCH = PARENT / ".m05-ordinary-reviewed-source-f4a69fc9a3afa361255365ed6d19419bcb58c1c8"
-HANDOFF = Path("/home/omnigpt/repos/omnilyzer-platform/.delivery/m05-pr316-source-stage-68b8-20261205")
+HANDOFF = Path("/home/omnigpt/repos/omnilyzer-platform/.delivery/m05-pr316-source-stage-cd3f-20261205")
 MANIFEST = HANDOFF / "manifest.json"
-MANIFEST_SHA = "c4db26f55b65d30c6d27e73065105c91affbbdcf6c0abac890a1370d20be66cc"
+MANIFEST_SHA = "2842b4716a49a0f674973535880553e08691a4ed3b91162540f305a7dbfaec22"
 # Owner-root verified after the broker SHA rebinding; this root-installed
 # importer must remain bit-for-bit identical, not merely root-owned.
 INSTALLER_SHA = "cc7dfd7fb022a01772bb2f18fd1705f6e4f15e706903e4b47c8833b7d7f9ac5b"
@@ -38,9 +38,9 @@ REPLACEMENTS_SHA = {
     "deployment/analytics_first_install.py":
         "94e5f09937c68a5d63ea694cba2c235288dd14911649526af887216409279825",
     "deployment/analytics_executor.py":
-        "ebcd5c91e52e8c5f0817484e93c9f9a3d4501f1c225bf73a59ab38133f79a1b4",
+        "2a408f11e99b3ffdaeb7cff40c5fd840031f496e915f03c8ec98f81b03f2d8f9",
     "deployment/analytics_route_journal.py":
-        "23b32b2f767655330cea5e242467cb0b7445e245f52bb7f3666a00425268d26a",
+        "f155fd7d8638e14b1c53a95c0f21e34699f1f9c47b89e094a8e4f64476940d7d",
 }
 # Section: fixed import-time and deferred import closure of the protected root installer.
 # Only 330f root runtime files or the 16 separately Git-pinned private

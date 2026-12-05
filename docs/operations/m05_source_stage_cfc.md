@@ -1,14 +1,25 @@
-## Docker29 stop acknowledgement correction — 5 December 2026
+## Completion reconciliation and retained Docker29 correction — 5 December 2026
 
-Current target runtime is `68b8d2aff9010b6d1a956ec2527cd5c15cd45eb3`.
+Current target runtime is `cd3f1904baac54ba7d58fdb06223ce5fd4465ad2`.
 The existing76-file330f inventory is preserved with exactly THREE replacements:
 executor, route journal and now analytics_first_install.py. The third change
 uses supported Docker --timeout instead of deprecated --time in both exact-ID
-stops; ID acknowledgement remains strict. Manifest SHA256 `c4db26f55b65d30c6d27e73065105c91affbbdcf6c0abac890a1370d20be66cc`.
-New user-owned handoff: `.delivery/m05-pr316-source-stage-68b8-20261205`.
+stops; ID acknowledgement remains strict. Manifest SHA256 `2842b4716a49a0f674973535880553e08691a4ed3b91162540f305a7dbfaec22`.
+New user-owned handoff: `.delivery/m05-pr316-source-stage-cd3f-20261205`.
 This stages a new immutable root only after exact-source authority. It grants
 no live install/cutover, pending-retirement recovery or Task014 retry. Installed
 baa5 source and previous stage/operator/evidence remain historical and intact.
+
+Runtime cd3f also fixes the current M04 completion findings: exact receipt
+reconciliation after interrupted COMMIT, full original JTI/run/attempt binding,
+and a generation2 coordinator test calling the real SQLite/journal finalizer.
+The shared replay implementation/schema is unchanged. The separately invoked
+legacy migration now validates descriptor-bound custody/integrity/schema;
+it is not part of this runtime archive and its previously issued certificate
+is preserved. Neither correction authorizes reissuing it. Stage operator
+SHA256 `259c6e0a13d894f0b3bb88855f39fc25e19501aa2e76514f51ea57a5868aa5bb`.
+Prior approval for runtime68b8/recovery4de0 is historical; current exact-source
+review and release requirements must be reconciled before privileged action.
 
 # M05 Task14B P0 - PR316 exact immutable source-stage handover
 
