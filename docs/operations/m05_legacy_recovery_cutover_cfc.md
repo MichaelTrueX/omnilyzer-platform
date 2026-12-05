@@ -68,11 +68,11 @@ The five exact destinations and target SHA256s are:
 
 | Destination | SHA256 |
 | --- | --- |
-| `/etc/omnilyzer/deployment/broker/analytics.json` | `7d895575ab219e8bc8d35182f4013c10a6fede4d22145cba0210ea0352eb79ef` |
-| `/etc/omnilyzer/deployment/dev/analytics-executor.json` | `7d895575ab219e8bc8d35182f4013c10a6fede4d22145cba0210ea0352eb79ef` |
+| `/etc/omnilyzer/deployment/broker/analytics.json` | `33cd898244db3e38c9656711bfa0cdbb674ade669757a94cd269afcbacf5d37a` |
+| `/etc/omnilyzer/deployment/dev/analytics-executor.json` | `33cd898244db3e38c9656711bfa0cdbb674ade669757a94cd269afcbacf5d37a` |
 | broker `analytics-v2-source.conf` | `329a545dad0d4224adf9c073ddc7c3693a08bdef129a694576d8017cb6c77fe7` |
 | executor `analytics-v2-source.conf` | `b41e7816b650e55c9193404760216e94810882c080cb1b29f72d0759b5750fac` |
-| `/etc/omnilyzer/deployment/broker/dev.json` | `87a550bb13c12106c405e4756ad3590a87698e74d5c224c991bc52866368ddaa` |
+| `/etc/omnilyzer/deployment/broker/dev.json` | `6c690182f845edb7372ca555530dd5e49c27e13a8b338907740ea68ad5eb08a6` |
 
 This new workflow authority rotation and exact boot cutover are **not yet
 approved or performed**. The existing c401 baseline decision does not silently

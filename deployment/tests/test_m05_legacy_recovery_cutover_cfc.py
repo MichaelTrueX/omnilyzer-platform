@@ -378,8 +378,10 @@ class RecoveredBootBoundaryTests(unittest.TestCase):
     def test_prepared_boot_payloads_match_hashes_and_existing_parsers(self):
         if not m.BOOT_REVIEW.is_dir():
             self.skipTest('actual DEV review-only payloads unavailable locally')
-        from deployment.analytics_executor_service_config import parse_analytics_executor_service_config
-        from deployment.broker_service_config import parse_canonical_broker_service_configuration
+        from deployment.analytics_executor_service_config import (
+            parse_analytics_executor_service_config, AnalyticsInstalledAuthorityError)
+        from deployment.broker_service_config import (
+            parse_canonical_broker_service_configuration, BrokerServiceConfigurationError)
         for name,sha,mode,gid in m.BOOT_PLAN:
             path=m.BOOT_REVIEW/name.lstrip('/')
             raw=path.read_bytes()
@@ -389,10 +391,14 @@ class RecoveredBootBoundaryTests(unittest.TestCase):
                 cfg=parse_canonical_broker_service_configuration(raw)
                 self.assertEqual(cfg.expected_workflow_sha,m.BOOT_WORKFLOW)
                 self.assertEqual((cfg.broker_uid,cfg.executor_uid),(990,991))
+                with self.assertRaises(BrokerServiceConfigurationError):
+                    parse_canonical_broker_service_configuration(raw.rstrip(b'\n'))
             elif name.endswith('.json'):
                 cfg=parse_analytics_executor_service_config(raw)
                 self.assertEqual(cfg['expected_workflow_sha'],m.BOOT_WORKFLOW)
                 self.assertEqual(cfg['reviewed_installed_commit'],m.SHA)
+                with self.assertRaises(AnalyticsInstalledAuthorityError):
+                    parse_analytics_executor_service_config(raw.rstrip(b'\n'))
 
 
 if __name__=="__main__":

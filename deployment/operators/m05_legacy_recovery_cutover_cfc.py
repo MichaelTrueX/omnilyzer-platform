@@ -59,10 +59,10 @@ CORE_BROKER_OLD_SHA = '95b9411fb5bc5e3a17d393b45b78271d7e9bf1ca95c423f87999e5535
 # One explicit source+workflow transaction after the accepted boot recovery.
 # The historical four-file/630 workflow path remains unchanged.
 BOOT_PLAN = (
-    (PLAN[0][0], '7d895575ab219e8bc8d35182f4013c10a6fede4d22145cba0210ea0352eb79ef', 0o640, 990),
-    (PLAN[1][0], '7d895575ab219e8bc8d35182f4013c10a6fede4d22145cba0210ea0352eb79ef', 0o640, 991),
+    (PLAN[0][0], '33cd898244db3e38c9656711bfa0cdbb674ade669757a94cd269afcbacf5d37a', 0o640, 990),
+    (PLAN[1][0], '33cd898244db3e38c9656711bfa0cdbb674ade669757a94cd269afcbacf5d37a', 0o640, 991),
     PLAN[2], PLAN[3],
-    (CORE_BROKER_CONFIG, '87a550bb13c12106c405e4756ad3590a87698e74d5c224c991bc52866368ddaa', 0o640, 990),
+    (CORE_BROKER_CONFIG, '6c690182f845edb7372ca555530dd5e49c27e13a8b338907740ea68ad5eb08a6', 0o640, 990),
 )
 
 
