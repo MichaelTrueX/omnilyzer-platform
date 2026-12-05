@@ -1,11 +1,67 @@
 # M05 Task14B P0: DEV-only recovery-aware immutable source cutover
 
-Status: Nginx private origin recovered under explicit owner approval. New
-Task01447496526299 passed real signed admission and replay, but failed UID991
-candidate_stage after stopping historical blue. Active signed0.16.0 still
-serves3141; no0.16.1 installation/acceptance. Exact source correction and a
-bounded root recovery are prepared below; neither is installed/authorized by
-this document. PROD is untouched.
+Status: approved runtime cd3f is actually staged, but its one authorized
+root recovery returned HOLD and verified quiesced rollback. Original pending,
+replay and four configuration preimages are restored. Signed0.16.0 still
+serves3141; controllers are stopped, no0.16.1 installation/acceptance or new
+Task014 request. PROD is untouched. The next source-only recovery below is
+not installed or authorized by this document.
+
+## Actual recovery HOLD and exact quiesced continuation — 5 December 2026
+
+Michael explicitly approved runtime cd3f, stage259c6e0, recoveryabea095 and
+one subsequent fresh Task014/input5f5f56a, including the bounded formal
+policy alternative for author review. Both old libexec operators were
+preserved as exclusive root0600 beforeimages in the existing baa5 cutover
+custody. Exact new operators were installed root0500. Actual --check and
+one --stage PASS: immutable cd3f76-file root now exists. Actual
+--preflight-docker29 PASS, then ONE --recover-docker29 returned generic HOLD.
+It was not rerun. Task014 was not submitted; its conditional approval/input
+is unused and unchanged.
+
+Actual root-only first recovery custody contains exactly seven root0600
+files: four configuration beforeimages, pending-before.json, manifest.json
+SHA2560783352660f8a0b67e770b123be23b7de44fb38c534aa1bc32215fbd7d236051,
+and ROLLBACK_QUIESCED_WITH_ORIGINAL_PENDING
+SHA256eba00912c2eb51adaac87c3ef8c8c9a2ffdde9a983d6f25ad648368062dc1601.
+All four original hashes and the original UID991 pending6802dbd5 are
+verified restored. Replay0dd19465 is unchanged. Broker/socket/executor and
+loopback are inactive/dead, old baa5 still selected; nginx remains active.
+Private3141 readyz/livez200; exact signedgreen/stoppedblue/Canary unchanged.
+This is verified stopped rollback, not recovered Task014 functionality.
+
+The generic error discarded the original failing phase/category. Bounded
+PID1 journal proves first daemon-reload then rollback daemon-reload, with no
+controller start in between. Original failure is not proven. Root read-only
+components all pass after rollback. An isolated private mount namespace
+with disposable copy-on-write views also passes the exact four-file changes,
+pending archive and REAL UID991 selected admission; systemd controls and
+manager source selection were explicitly simulated. The namespace leaves
+host configuration/custody/replay unchanged. It is developer qualification,
+not live recovery or release authority.
+
+The next operator SHA256 is
+`be6a0d8f0d70a9b7ca0854bec19b6751ee52343a821a9f595bc33a4effd472af`.
+It adds bounded durable FAILURE.json (trusted phase, exception category,
+returncode only) before rollback; logging failure never prevents rollback.
+It queries fixed loaded units and resets only a known actual failed state;
+inactive/dead units require no reset. This removes an unnecessary native
+control call; it is not a claim that reset-failed caused the original HOLD.
+
+Explicit --preflight-docker29-resume / --resume-docker29 first require the
+exact seven original rollback files/hashes and exact four quiesced units,
+unchanged currentbaa5/targetcd3f source, four-file delta, signedroute and
+spent replay. They use a DIFFERENT one-use root custody:
+.m05-docker29-retirement-47496526299-resume-cd3f-20261205.
+Original custody is never removed, renamed, edited or retried. Existing
+resume custody blocks another attempt. Actual controller actions remain
+behind a new precise owner/source decision for this changed operator.
+Runtime cd3f, installed stage, product configs and Task014input5f5f56a are
+unchanged; the already given conditional dispatch approval is retained.
+No additional source-stage, cert issuance, replay reset or PROD is proposed.
+
+The earlier plan/evidence below is history where superseded by this actual
+outcome. Never reuse its original --recover-docker29 or stage mode.
 
 ## M04 completion corrections, Docker29 failure and bounded recovery — 5 December 2026
 

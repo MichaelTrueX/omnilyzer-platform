@@ -715,6 +715,8 @@ D29_PENDING_SHA = '6802dbd556b89397665936e36f8671635779cda29724e9c8003c9ac7fd774
 D29_REPLAY_SHA = '0dd19465f271c911d6ad0b011a18be04f90dd3872d869682b9c178dadc80d293'
 D29_REQUEST = 'a94d95e133dbe394a60b586a22ccfebe746fad83ed10f24b4c2c5b27bb10bfb7'
 D29_CUSTODY = Path('/var/lib/omnilyzer/deployment/.m05-docker29-retirement-47496526299')
+D29_INITIAL_CUSTODY = D29_CUSTODY
+D29_RESUME_CUSTODY = Path('/var/lib/omnilyzer/deployment/.m05-docker29-retirement-47496526299-resume-cd3f-20261205')
 D29_BLUE = '227318fc3e8f4a9e2c6b6a6a269f4a2de4052c785ac05014d77a30c93fc4fb47'
 D29_BLUE_IMAGE = 'oci-dev.omnilyzer.ai/omnilyzer/analytics@sha256:6dbdc6319218b19257311d2885e9f697a75fc6066b4eef34068cc8ae6a51c1f1'
 D29_PLAN = (
@@ -724,6 +726,68 @@ D29_PLAN = (
     (PLAN[3][0], PLAN[3][1], 'f6674ecf0556312f7995467ab8126a92c6b39211bdcc5dcd7b7f9cb667ee24a8', 0o644, 0),
 )
 D29_LOOPBACK = 'omnilyzer-analytics-loopback.service'
+
+
+def d29_previous_quiesced_rollback():
+    """Qualify the actual completed first rollback; never erase its custody."""
+    p = D29_INITIAL_CUSTODY
+    parent_trusted(p / 'manifest.json')
+    st = p.lstat()
+    expected = {
+        'manifest.json': '0783352660f8a0b67e770b123be23b7de44fb38c534aa1bc32215fbd7d236051',
+        'ROLLBACK_QUIESCED_WITH_ORIGINAL_PENDING': 'eba00912c2eb51adaac87c3ef8c8c9a2ffdde9a983d6f25ad648368062dc1601',
+        'pending-before.json': D29_PENDING_SHA,
+        **{'config-before-' + str(i): row[1] for i, row in enumerate(D29_PLAN)},
+    }
+    if (not stat.S_ISDIR(st.st_mode)
+            or (st.st_uid, st.st_gid, stat.S_IMODE(st.st_mode)) != (0, 0, 0o700)
+            or set(os.listdir(p)) != set(expected)):
+        raise ValueError('Docker29 original rollback custody changed')
+    for name, digest in expected.items():
+        if sha(checked_read(p / name, uid=0, gid=0, mode=0o600)) != digest:
+            raise ValueError('Docker29 original rollback evidence changed')
+    for unit, result in ((BROKER, 'success'), (SOCKET, 'success'),
+                         (EXECUTOR, 'success'), (D29_LOOPBACK, 'exit-code')):
+        state = d29_unit_state(unit)
+        if state != {'LoadState': 'loaded', 'ActiveState': 'inactive',
+                     'SubState': 'dead', 'Result': result}:
+            raise ValueError('Docker29 original controllers not quiesced')
+    verify_service_selection(str(SOURCE))
+
+
+def d29_unit_state(unit):
+    """Read fixed controller state, including whether PID1 loaded the unit."""
+    if unit not in (BROKER, SOCKET, EXECUTOR, D29_LOOPBACK):
+        raise ValueError('Docker29 unknown unit')
+    r = subprocess.run(('/usr/bin/systemctl', 'show', unit, '-p', 'LoadState',
+                        '-p', 'ActiveState', '-p', 'SubState', '-p', 'Result'),
+                       check=True, timeout=10, capture_output=True, text=True)
+    v = dict(line.split('=', 1) for line in r.stdout.splitlines())
+    if set(v) != {'LoadState', 'ActiveState', 'SubState', 'Result'}:
+        raise ValueError('Docker29 ambiguous unit state')
+    return v
+
+
+def d29_failed_reset_plan():
+    """Reset only a loaded known failure; stopped healthy units need no reset.
+
+    A stopped unit may be garbage-collected by PID1 during daemon-reload.
+    Do not issue reset-failed blindly against inactive units. This is not
+    evidence that such a reset caused the original generic HOLD.
+    """
+    result = []
+    for unit in (EXECUTOR, SOCKET, D29_LOOPBACK):
+        v = d29_unit_state(unit)
+        if v['LoadState'] != 'loaded':
+            raise ValueError('Docker29 controller not loaded')
+        if v['ActiveState'] == 'inactive' and v['SubState'] == 'dead' and v['Result'] in ('success', 'exit-code'):
+            continue
+        allowed = ('exit-code', 'service-start-limit-hit') if unit == SOCKET else ('exit-code',)
+        if v['ActiveState'] == 'failed' and v['SubState'] == 'failed' and v['Result'] in allowed:
+            result.append(unit)
+        else:
+            raise ValueError('Docker29 controller changed before reset')
+    return tuple(result)
 
 
 def d29_inputs():
@@ -946,32 +1010,60 @@ def d29_recover(originals, pending):
     write_exclusive(D29_CUSTODY / 'pending-before.json', pending, gid=0, mode=0o600)
     write_exclusive(D29_CUSTODY / 'manifest.json', json.dumps({'target': D29_SHA, 'spent_run': 47496526299, 'pending_sha256': D29_PENDING_SHA, 'replay_sha256': D29_REPLAY_SHA, 'targets': [str(row[0]) for row in originals]}, sort_keys=True).encode(), gid=0, mode=0o600)
     d29_sync()
+    phase = 'stop_controllers'
     try:
         for unit in (BROKER, SOCKET, EXECUTOR, D29_LOOPBACK):
+            phase = 'stop:' + unit
             systemctl('stop', unit)
+        phase = 'confirm_stopped'
         if any(active(u) for u in (BROKER, SOCKET, EXECUTOR, D29_LOOPBACK)):
             raise ValueError('Docker29 controllers not stopped')
+        phase = 'stopped_records'
         if d29_records() != pending:
             raise ValueError('Docker29 changed preimage after stop')
+        phase = 'stopped_live_route'
         d29_live()
+        phase = 'archive_pending'
         d29_move_pending()
         for path, _, new, mode, gid in originals:
+            phase = 'select:' + str(path)
             atomic_replace(path, new, gid=gid, mode=mode)
+        phase = 'daemon_reload'
         systemctl('daemon-reload')
+        phase = 'selected_uid991_admission'
         d29_selected_admission()
-        for unit in (EXECUTOR, SOCKET, D29_LOOPBACK):
+        phase = 'failed_reset_plan'
+        for unit in d29_failed_reset_plan():
+            phase = 'reset_failed:' + unit
             systemctl('reset-failed', unit)
         for unit in (D29_LOOPBACK, SOCKET, BROKER):
+            phase = 'start:' + unit
             systemctl('start', unit)
+        phase = 'recovered_active'
         if not all(active(u) for u in (D29_LOOPBACK, SOCKET, BROKER)):
             raise ValueError('Docker29 recovered controllers not active')
+        phase = 'selected_manager_source'
         verify_service_selection(str(D29_ROOT))
+        phase = 'recovered_live_route'
         d29_live()
+        phase = 'preserved_replay_and_archive'
         if sha(checked_read(REPLAY, uid=0, gid=992, mode=0o660, maximum=10485760)) != D29_REPLAY_SHA or D29_PENDING.exists() or D29_PENDING.is_symlink():
             raise ValueError('Docker29 replay or archived intent changed')
+        phase = 'success_receipt'
         write_exclusive(D29_CUSTODY / 'RECOVERED_NOT_TASK014_ACCEPTANCE', D29_SHA.encode(), gid=0, mode=0o600)
         d29_sync()
-    except BaseException:
+    except BaseException as original:
+        # Preserve bounded trusted phase/category before restoring files.
+        # Never record argv, stderr, credentials, exception text or JWTs.
+        try:
+            failure = {'phase': phase, 'category': type(original).__name__}
+            if isinstance(original, subprocess.CalledProcessError):
+                failure['returncode'] = original.returncode
+            write_exclusive(D29_CUSTODY / 'FAILURE.json',
+                            json.dumps(failure, sort_keys=True).encode(), gid=0, mode=0o600)
+            d29_sync()
+        except BaseException:
+            pass  # Logging must never prevent rollback.
         try:
             for unit in (BROKER, SOCKET, EXECUTOR, D29_LOOPBACK):
                 systemctl('stop', unit)
@@ -1000,7 +1092,9 @@ def d29_recover(originals, pending):
 
 
 def d29_main(argv):
-    if argv not in (['--preflight-docker29'], ['--recover-docker29']):
+    global D29_CUSTODY
+    if argv not in (['--preflight-docker29'], ['--recover-docker29'],
+                    ['--preflight-docker29-resume'], ['--resume-docker29']):
         raise ValueError('Docker29 unsupported operation')
     import socket
     if socket.gethostname() != 'omnilyzerdev' or (os.getuid(), os.geteuid(), os.getgid(), os.getegid()) != (0, 0, 0, 0):
@@ -1008,23 +1102,33 @@ def d29_main(argv):
     st = OPERATOR.lstat()
     if Path(__file__) != OPERATOR or (st.st_uid, st.st_gid, stat.S_IMODE(st.st_mode), st.st_nlink) != (0, 0, 0o500, 1) or not stat.S_ISREG(st.st_mode):
         raise PermissionError('Docker29 operator not root installed')
-    if D29_CUSTODY.exists() or D29_CUSTODY.is_symlink():
-        raise ValueError('Docker29 one-use custody exists')
-    originals = d29_inputs()
-    d29_sources(staged=True)
-    pending = d29_records()
-    d29_services()
-    d29_live()
-    if argv == ['--preflight-docker29']:
-        print('M05_D29_RECOVERY_PREFLIGHT_PASS', D29_SHA)
-        return
-    d29_recover(originals, pending)
-    print('M05_D29_RECOVERY_PASS_NOT_TASK014_ACCEPTANCE', D29_SHA)
+    resume = argv in (['--preflight-docker29-resume'], ['--resume-docker29'])
+    previous_custody = D29_CUSTODY
+    try:
+        if resume:
+            d29_previous_quiesced_rollback()
+            D29_CUSTODY = D29_RESUME_CUSTODY
+        if D29_CUSTODY.exists() or D29_CUSTODY.is_symlink():
+            raise ValueError('Docker29 one-use custody exists')
+        originals = d29_inputs()
+        d29_sources(staged=True)
+        pending = d29_records()
+        if not resume:
+            d29_services()
+        d29_live()
+        if argv in (['--preflight-docker29'], ['--preflight-docker29-resume']):
+            print('M05_D29_RECOVERY_PREFLIGHT_PASS', D29_SHA)
+            return
+        d29_recover(originals, pending)
+        print('M05_D29_RECOVERY_PASS_NOT_TASK014_ACCEPTANCE', D29_SHA)
+    finally:
+        D29_CUSTODY = previous_custody
 
 
 def main(argv: list[str]) -> None:
     """Allow only root preflight and one irreversible tracked source cutover."""
-    if argv in (["--preflight-docker29"], ["--recover-docker29"]):
+    if argv in (["--preflight-docker29"], ["--recover-docker29"],
+                ["--preflight-docker29-resume"], ["--resume-docker29"]):
         return d29_main(argv)
     if argv not in (["--preflight"], ["--switch"], ["--preflight-boot"], ["--switch-boot"]):
         raise ValueError("unsupported operation")

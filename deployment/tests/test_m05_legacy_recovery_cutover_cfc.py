@@ -406,6 +406,54 @@ class RecoveredBootBoundaryTests(unittest.TestCase):
 class Docker29RecoveryTests(unittest.TestCase):
     """New exact failed-run recovery; no live source, service or replay mutation."""
 
+    def test_reset_plan_skips_inactive_units_and_resets_only_exact_failures(self):
+        stopped=dict(LoadState='loaded',ActiveState='inactive',SubState='dead',Result='success')
+        with patch.object(m,'d29_unit_state',return_value=stopped),patch.object(m,'systemctl') as control:
+            self.assertEqual(m.d29_failed_reset_plan(),())
+            control.assert_not_called()
+        failed=dict(LoadState='loaded',ActiveState='failed',SubState='failed',Result='exit-code')
+        with patch.object(m,'d29_unit_state',return_value=failed):
+            self.assertEqual(m.d29_failed_reset_plan(),(m.EXECUTOR,m.SOCKET,m.D29_LOOPBACK))
+        for field,value in (('LoadState','not-found'),('ActiveState','active'),('Result','timeout')):
+            bad={**failed,field:value}
+            with self.subTest(field=field),patch.object(m,'d29_unit_state',return_value=bad),self.assertRaises(ValueError):
+                m.d29_failed_reset_plan()
+
+    def test_resume_requires_exact_previous_rollback_before_any_new_mutation(self):
+        with ExitStack() as stack:
+            stack.enter_context(patch('socket.gethostname',return_value='omnilyzerdev'))
+            for fn in ('getuid','geteuid','getgid','getegid'):
+                stack.enter_context(patch.object(m.os,fn,return_value=0))
+            stack.enter_context(patch.object(m,'__file__',str(m.OPERATOR)))
+            stack.enter_context(patch.object(Path,'lstat',return_value=SimpleNamespace(
+                st_mode=stat.S_IFREG|0o500,st_uid=0,st_gid=0,st_nlink=1)))
+            stack.enter_context(patch.object(m,'d29_previous_quiesced_rollback',side_effect=ValueError('original rollback changed')))
+            recover=stack.enter_context(patch.object(m,'d29_recover'))
+            with self.assertRaisesRegex(ValueError,'original rollback changed'):
+                m.d29_main(['--resume-docker29'])
+            recover.assert_not_called()
+
+    def test_resume_uses_fresh_custody_and_restores_module_state_after_preflight(self):
+        original=m.D29_CUSTODY
+        with ExitStack() as stack:
+            stack.enter_context(patch('socket.gethostname',return_value='omnilyzerdev'))
+            for fn in ('getuid','geteuid','getgid','getegid'):
+                stack.enter_context(patch.object(m.os,fn,return_value=0))
+            stack.enter_context(patch.object(m,'__file__',str(m.OPERATOR)))
+            stack.enter_context(patch.object(Path,'lstat',return_value=SimpleNamespace(
+                st_mode=stat.S_IFREG|0o500,st_uid=0,st_gid=0,st_nlink=1)))
+            seen=[]
+            stack.enter_context(patch.object(Path,'exists',side_effect=lambda:False))
+            stack.enter_context(patch.object(Path,'is_symlink',return_value=False))
+            for name in ('d29_previous_quiesced_rollback','d29_inputs','d29_sources','d29_records','d29_live'):
+                stack.enter_context(patch.object(m,name,side_effect=lambda *a,**k:seen.append(m.D29_CUSTODY)))
+            recover=stack.enter_context(patch.object(m,'d29_recover'))
+            m.d29_main(['--preflight-docker29-resume'])
+            self.assertEqual(seen[0],original)
+            self.assertTrue(all(p==m.D29_RESUME_CUSTODY for p in seen[1:]))
+            self.assertEqual(m.D29_CUSTODY,original)
+            recover.assert_not_called()
+
     def test_actual_exclusive_archive_and_restore_preserve_bytes_and_deny_collision(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);route=root/'route';route.mkdir();custody=root/'custody';custody.mkdir()
@@ -427,7 +475,7 @@ class Docker29RecoveryTests(unittest.TestCase):
                 self.assertEqual(archive.read_bytes(),b'foreign-archive')
                 self.assertEqual(pending.read_bytes(),b'original-pending')
 
-    def transaction(self, *, fail_admission=False, fail_restore=False, sync_after_move=False):
+    def transaction(self, *, fail_admission=False, fail_restore=False, sync_after_move=False, fail_diagnostic=False):
         events=[];states={};files={};archived=False;sync_count=0
         rows=((Path('/etc/test-one'),b'old-one',b'new-one',0o640,990),
               (Path('/etc/test-two'),b'old-two',b'new-two',0o640,991))
@@ -442,7 +490,9 @@ class Docker29RecoveryTests(unittest.TestCase):
             archived=not restore
             if sync_after_move and not restore:raise OSError('rename succeeded; directory fsync failed')
         def exists(path):return archived and path==m.D29_CUSTODY/'original-retirement.uid991.json'
-        def snapshot(path,data,**kw):events.append(('write',path.name))
+        def snapshot(path,data,**kw):
+            if fail_diagnostic and path.name=='FAILURE.json':raise OSError('diagnostic storage failure')
+            events.append(('write',path.name));files[path]=data
         def admit():
             events.append(('admission',))
             if fail_admission:raise ValueError('new source denied')
@@ -453,6 +503,7 @@ class Docker29RecoveryTests(unittest.TestCase):
                      'd29_move_pending':move,'d29_selected_admission':admit,'verify_service_selection':lambda p:events.append(('source',p)),
                      'checked_read':read,'sha':sha}
             for name,fn in patches.items():stack.enter_context(patch.object(m,name,side_effect=fn))
+            stack.enter_context(patch.object(m,'d29_failed_reset_plan',return_value=(m.EXECUTOR,m.SOCKET,m.D29_LOOPBACK)))
             stack.enter_context(patch.object(m.os,'mkdir',side_effect=lambda *a:events.append(('mkdir',))))
             stack.enter_context(patch.object(Path,'exists',exists));stack.enter_context(patch.object(Path,'is_symlink',return_value=False))
             try:m.d29_recover(rows,b'pending')
@@ -477,10 +528,20 @@ class Docker29RecoveryTests(unittest.TestCase):
         self.assertFalse(any(states.values()))
         self.assertIn(('write','ROLLBACK_QUIESCED_WITH_ORIGINAL_PENDING'),events)
         self.assertNotIn(('write','RECOVERED_NOT_TASK014_ACCEPTANCE'),events)
+        failure=json.loads(files[m.D29_CUSTODY/'FAILURE.json'])
+        self.assertEqual(failure,{'phase':'selected_uid991_admission','category':'ValueError'})
 
     def test_rename_followed_by_fsync_error_still_restores_the_archived_pending(self):
         events,states,files,error=self.transaction(sync_after_move=True)
         self.assertIsInstance(error,OSError)
+        self.assertIn(('move',True),events)
+        self.assertIn(('write','ROLLBACK_QUIESCED_WITH_ORIGINAL_PENDING'),events)
+
+    def test_diagnostic_failure_never_prevents_quiesced_rollback(self):
+        events,states,files,error=self.transaction(fail_admission=True,fail_diagnostic=True)
+        self.assertIsInstance(error,ValueError)
+        self.assertFalse(any(states.values()))
+        self.assertEqual(files[Path('/etc/test-one')],b'old-one')
         self.assertIn(('move',True),events)
         self.assertIn(('write','ROLLBACK_QUIESCED_WITH_ORIGINAL_PENDING'),events)
 
