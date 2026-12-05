@@ -881,7 +881,7 @@ def d29_sources(*, staged, target_sha=D29_SHA, root=D29_ROOT,
         raise ValueError('Docker29 current source closure changed')
 
 
-def d29_records(*, archived=False):
+def d29_records(*, archived=False, retirement_phase='retirement_pending', spent_run=47496526299):
     """Bind the exact failed run; no SQLite write, expiry reset or new authority."""
     meta = ROUTE.parent.lstat()
     if (not stat.S_ISDIR(meta.st_mode)
@@ -896,7 +896,7 @@ def d29_records(*, archived=False):
     if sha(pending) != D29_PENDING_SHA:
         raise ValueError('Docker29 pending intent changed')
     v = load_json(pending)
-    if (v['phase'] != 'retirement_pending' or v['request_sha256'] != D29_REQUEST
+    if (v['phase'] != retirement_phase or v['request_sha256'] != D29_REQUEST
             or v['active_container_id'] != LEGACY_CONTAINER
             or v['dormant_container_id'] != D29_BLUE):
         raise ValueError('Docker29 failed identity mismatch')
@@ -912,7 +912,7 @@ def d29_records(*, archived=False):
         raise ValueError('Docker29 replay changed')
     c = sqlite3.connect(REPLAY.as_uri() + '?mode=ro&immutable=1', uri=True)
     try:
-        if c.execute('SELECT status,executor_request_sha256 FROM consumptions WHERE github_run_id=? AND github_run_attempt=1', (47496526299,)).fetchall() != [('executing', D29_REQUEST)]:
+        if c.execute('SELECT status,executor_request_sha256 FROM consumptions WHERE github_run_id=? AND github_run_attempt=1', (spent_run,)).fetchall() != [('executing', D29_REQUEST)]:
             raise ValueError('Docker29 spent run state changed')
     finally:
         c.close()
@@ -999,7 +999,7 @@ def d29_move_pending(*, restore=False):
         os.close(fd)
 
 
-def d29_recover(originals, pending):
+def d29_recover(originals, pending, *, spent_run=47496526299):
     """One approved recovery, with quiesced old-source rollback on failure.
 
     NO Docker stop/start/remove, DB write, replay update or workflow dispatch.
@@ -1011,7 +1011,7 @@ def d29_recover(originals, pending):
     for i, (_, old, _, _, _) in enumerate(originals):
         write_exclusive(D29_CUSTODY / ('config-before-' + str(i)), old, gid=0, mode=0o600)
     write_exclusive(D29_CUSTODY / 'pending-before.json', pending, gid=0, mode=0o600)
-    write_exclusive(D29_CUSTODY / 'manifest.json', json.dumps({'target': D29_SHA, 'spent_run': 47496526299, 'pending_sha256': D29_PENDING_SHA, 'replay_sha256': D29_REPLAY_SHA, 'targets': [str(row[0]) for row in originals]}, sort_keys=True).encode(), gid=0, mode=0o600)
+    write_exclusive(D29_CUSTODY / 'manifest.json', json.dumps({'target': D29_SHA, 'spent_run': spent_run, 'pending_sha256': D29_PENDING_SHA, 'replay_sha256': D29_REPLAY_SHA, 'targets': [str(row[0]) for row in originals]}, sort_keys=True).encode(), gid=0, mode=0o600)
     d29_sync()
     phase = 'stop_controllers'
     try:
@@ -1324,8 +1324,152 @@ def rf_main(argv):
     print('M05_COMPLETION_FIX_SOURCE_SWITCH_PASS_NOT_TASK014', RF_SHA)
 
 
+# Section: exact slot_empty recovery after spent run47508092399; no replay retry.
+CR_SHA = '90165c211c218588b3ca34e69ab4a8b26c4858c9'
+CR_ROOT = Path('/opt/omnilyzer/deployment/analytics-app-release-' + CR_SHA)
+CR_HANDOFF = Path('/home/omnigpt/repos/omnilyzer-platform/.delivery/m05-pr316-source-stage-9016-20261205')
+CR_REVIEW = Path('/home/omnigpt/repos/omnilyzer-platform/.delivery/m05-pr316-recovery-cutover-9016-20261205/payload')
+CR_MANIFEST_SHA = 'bf4bb08305c54e48cb57a89ea70078114f2e37ac75c6e3017833c11e2f2de40f'
+CR_CUSTODY = Path('/var/lib/omnilyzer/deployment/.m05-candidate-root-fix-47508092399')
+CR_PENDING_SHA = '0cdc280d49bef15766a46aa0dc4d33d1a7ef1822fa3a45e1cf90195f376ae578'
+CR_REPLAY_SHA = 'b1240dcaa98ab9888b1aec094d19a08eb59dfd4b0c66a7fe960f2dc53955f688'
+CR_REQUEST = '38978f3dd0fe7a0951e08c75da39b78e5b8be9e0e418f9f7c88b0ac6009c3257'
+CR_PLAN = (('/etc/omnilyzer/deployment/broker/analytics.json', 'c9d8e234cd696aba0ded18d79539d47b458ee2baa72dbe1079ccd7c77db57034', 'cfcad9381d930443b0445c391335c109530b18b696fde3c799688ccd7e7b6430', 416, 990), ('/etc/omnilyzer/deployment/dev/analytics-executor.json', 'c9d8e234cd696aba0ded18d79539d47b458ee2baa72dbe1079ccd7c77db57034', 'cfcad9381d930443b0445c391335c109530b18b696fde3c799688ccd7e7b6430', 416, 991), ('/etc/systemd/system/omnilyzer-deployment-analytics-executor.service.d/analytics-v2-source.conf', '7c0e37bce250ffcc33c7374675ee50ff7bfcfa806a44b510f47107f7493b27e1', '207f8f199ea713dae0e7edd89a2826a893f8ccab3c611621a46280fab4083f61', 420, 0), ('/etc/systemd/system/omnilyzer-deployment-broker.service.d/analytics-v2-source.conf', '1eb1c3446caefdb7120cf7d3d4fb45e70893bb76a719c7e4141c32ab44eeb5fa', '82c62c976fc6f768ff3cbbcea512f9305ce91e9b4908e631137e7225fad6eb5f', 420, 0))
+
+
+def cr_prior_custody():
+    """Preserve both older recoveries and the completed real270e source switch."""
+    rf_recovered_custody()
+    parent_trusted(RF_CUSTODY / 'manifest.json')
+    st = RF_CUSTODY.lstat()
+    expected = {'manifest.json': '9a45684440898e44ce22b8079545a90bfcc76ae4e844d10ef8e5d348013313aa',
+                'SOURCE_SWITCH_COMPLETE': '0c5699954aa7b2dce4399d5362e0ad96cd0f1fcc3e043941f3fab14ce988abf9',
+                **{'config-before-' + str(i): row[1] for i, row in enumerate(RF_PLAN)}}
+    if (not stat.S_ISDIR(st.st_mode)
+            or (st.st_uid, st.st_gid, stat.S_IMODE(st.st_mode)) != (0, 0, 0o700)
+            or set(os.listdir(RF_CUSTODY)) != set(expected)):
+        raise ValueError('candidate root prior switch custody changed')
+    for name, digest in expected.items():
+        if sha(checked_read(RF_CUSTODY / name, uid=0, gid=0, mode=0o600)) != digest:
+            raise ValueError('candidate root prior switch evidence changed')
+
+
+def cr_inputs():
+    """Exactly source SHA/first-install hash and two SHA-root drop-in paths."""
+    rows = []
+    for name, before, after, mode, gid in CR_PLAN:
+        path = Path(name)
+        parent_trusted(path)
+        old = checked_read(path, uid=0, gid=gid, mode=mode)
+        new = checked_read(CR_REVIEW / name.lstrip('/'), uid=1005, gid=1005, mode=0o400)
+        if sha(old) != before or sha(new) != after:
+            raise ValueError('candidate root config preimage or target changed')
+        if name.endswith('.json'):
+            a, b = load_json(old), load_json(new)
+            if (set(a) != set(b)
+                    or {k for k in a if a[k] != b[k]} != {'reviewed_installed_commit', 'source_sha256'}
+                    or a['reviewed_installed_commit'] != RF_SHA or b['reviewed_installed_commit'] != CR_SHA
+                    or a['expected_workflow_sha'] != BOOT_WORKFLOW or b['expected_workflow_sha'] != BOOT_WORKFLOW
+                    or set(a['source_sha256']) != set(b['source_sha256'])
+                    or {k for k in a['source_sha256'] if a['source_sha256'][k] != b['source_sha256'][k]}
+                    != {'deployment/analytics_first_install.py'}):
+                raise ValueError('candidate root authority delta widened')
+        elif (old.count(str(RF_ROOT).encode()) != 1
+                or new != old.replace(str(RF_ROOT).encode(), str(CR_ROOT).encode())):
+            raise ValueError('candidate root unit delta widened')
+        rows.append((path, old, new, mode, gid))
+    return tuple(rows)
+
+
+def cr_sources(*, staged):
+    """Before importing observers, close/recheck both current and target trees."""
+    d29_sources(staged=True, target_sha=RF_SHA, root=RF_ROOT,
+                handoff=RF_HANDOFF, manifest_sha=RF_MANIFEST_SHA)
+    d29_sources(staged=staged, target_sha=CR_SHA, root=CR_ROOT,
+                handoff=CR_HANDOFF, manifest_sha=CR_MANIFEST_SHA)
+
+
+def cr_live():
+    """The exact signed green still serves; old blue was already lawfully removed."""
+    code = ('import sys;sys.path.insert(0,' + repr(str(RF_ROOT)) + ');'
+            'from deployment.analytics_active_state_review import inspect_analytics_active_state,verify_empty_analytics_candidate_slot;'
+            'from deployment.analytics_loopback_guard import _raw_rules;'
+            's=inspect_analytics_active_state();'
+            'assert s.active_slot=="green" and s.active_image==' + repr(LEGACY_IMAGE) + ';'
+            'assert s.active_container_id==' + repr(LEGACY_CONTAINER) + ' and s.active_child_ip=="172.20.0.4";'
+            'assert s.candidate_slot=="blue" and s.candidate_container_id is None and s.candidate_probe_present is False;'
+            'verify_empty_analytics_candidate_slot("blue");'
+            'assert sorted(r["id"] for r in _raw_rules())==[2,3];'
+            'print("M05_CR_SIGNED_GREEN_EMPTY_BLUE_PRIVATE_RULES_PASS")')
+    r = subprocess.run(('/usr/bin/setpriv', '--reuid', '991', '--regid', '991', '--init-groups', '--no-new-privs',
+                        '/opt/omnilyzer/deployment/venv/bin/python', '-I', '-B', '-c', code),
+                       capture_output=True, text=True, timeout=30)
+    if r.returncode or r.stdout.strip() != 'M05_CR_SIGNED_GREEN_EMPTY_BLUE_PRIVATE_RULES_PASS':
+        raise ValueError('candidate root signed route or empty slot changed')
+
+
+def cr_boundary():
+    """Only the actually failed request; no healthy/quiesced generic fallback."""
+    for unit, active_state, sub, result in ((BROKER, 'active', 'running', 'success'),
+                                          (SOCKET, 'active', 'listening', 'success'),
+                                          (EXECUTOR, 'failed', 'failed', 'exit-code')):
+        if d29_unit_state(unit) != {'LoadState': 'loaded', 'ActiveState': active_state,
+                                   'SubState': sub, 'Result': result}:
+            raise ValueError('candidate root incident controller changed')
+    loopback = d29_unit_state(D29_LOOPBACK)
+    if (loopback['LoadState'] != 'loaded' or loopback['Result'] != 'exit-code'
+            or (loopback['ActiveState'], loopback['SubState']) not in
+            (('activating', 'auto-restart'), ('failed', 'failed'))):
+        raise ValueError('candidate root pending loopback state changed')
+    verify_service_selection(str(RF_ROOT))
+
+
+def cr_main(argv):
+    """Reuse the reviewed retirement engine with ONE fixed new incident binding.
+
+    No consumed run is retried. Temporary module bindings are restored even on
+    preflight/error; this root-only script is a single, non-threaded process.
+    """
+    if argv not in (['--preflight-candidate-root-fix'], ['--recover-candidate-root-fix']):
+        raise ValueError('candidate root unsupported operation')
+    import socket
+    if socket.gethostname() != 'omnilyzerdev' or (os.getuid(), os.geteuid(), os.getgid(), os.getegid()) != (0, 0, 0, 0):
+        raise PermissionError('candidate root exact DEV root required')
+    parent_trusted(OPERATOR)
+    if Path(__file__) != OPERATOR:
+        raise PermissionError('candidate root operator path changed')
+    checked_read(OPERATOR, uid=0, gid=0, mode=0o500, maximum=131072)
+    if CR_CUSTODY.exists() or CR_CUSTODY.is_symlink():
+        raise ValueError('candidate root one-use custody exists')
+    cr_prior_custody()
+    originals = cr_inputs()
+    cr_sources(staged=True)
+    cr_boundary()
+    cr_live()
+    prior_records, prior_admission = d29_records, d29_selected_admission
+    bindings = {'SOURCE': RF_ROOT, 'D29_SHA': CR_SHA, 'D29_ROOT': CR_ROOT,
+                'D29_CUSTODY': CR_CUSTODY, 'D29_PENDING_SHA': CR_PENDING_SHA,
+                'D29_REPLAY_SHA': CR_REPLAY_SHA, 'D29_REQUEST': CR_REQUEST,
+                'd29_records': lambda: prior_records(retirement_phase='slot_empty', spent_run=47508092399),
+                'd29_live': cr_live,
+                'd29_selected_admission': lambda: prior_admission(source_root=CR_ROOT, source_sha=CR_SHA)}
+    previous = {name: globals()[name] for name in bindings}
+    try:
+        globals().update(bindings)
+        pending = d29_records()
+        if argv == ['--preflight-candidate-root-fix']:
+            print('M05_CANDIDATE_ROOT_FIX_PREFLIGHT_PASS', CR_SHA)
+            return
+        d29_recover(originals, pending, spent_run=47508092399)
+        print('M05_CANDIDATE_ROOT_FIX_RECOVERED_NOT_TASK014', CR_SHA)
+    finally:
+        globals().update(previous)
+
+
 def main(argv: list[str]) -> None:
     """Allow only root preflight and one irreversible tracked source cutover."""
+    if argv in (["--preflight-candidate-root-fix"], ["--recover-candidate-root-fix"]):
+        return cr_main(argv)
     if argv in (["--preflight-review-fix"], ["--switch-review-fix"]):
         return rf_main(argv)
     if argv in (["--preflight-docker29"], ["--recover-docker29"],

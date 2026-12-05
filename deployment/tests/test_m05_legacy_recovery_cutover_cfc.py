@@ -475,7 +475,7 @@ class Docker29RecoveryTests(unittest.TestCase):
                 self.assertEqual(archive.read_bytes(),b'foreign-archive')
                 self.assertEqual(pending.read_bytes(),b'original-pending')
 
-    def transaction(self, *, fail_admission=False, fail_restore=False, sync_after_move=False, fail_diagnostic=False):
+    def transaction(self, *, fail_admission=False, fail_restore=False, sync_after_move=False, fail_diagnostic=False, spent_run=47496526299):
         events=[];states={};files={};archived=False;sync_count=0
         rows=((Path('/etc/test-one'),b'old-one',b'new-one',0o640,990),
               (Path('/etc/test-two'),b'old-two',b'new-two',0o640,991))
@@ -506,7 +506,7 @@ class Docker29RecoveryTests(unittest.TestCase):
             stack.enter_context(patch.object(m,'d29_failed_reset_plan',return_value=(m.EXECUTOR,m.SOCKET,m.D29_LOOPBACK)))
             stack.enter_context(patch.object(m.os,'mkdir',side_effect=lambda *a:events.append(('mkdir',))))
             stack.enter_context(patch.object(Path,'exists',exists));stack.enter_context(patch.object(Path,'is_symlink',return_value=False))
-            try:m.d29_recover(rows,b'pending')
+            try:m.d29_recover(rows,b'pending',spent_run=spent_run)
             except BaseException as e:return events,states,files,e
         return events,states,files,None
 
@@ -689,6 +689,92 @@ class ReviewedCompletionFixTests(unittest.TestCase):
         self.assertTrue(states[m.D29_LOOPBACK])
         self.assertIn(('write','ROLLBACK_UNVERIFIED_HOLD'),events)
         self.assertNotIn(('write','ROLLBACK_TO_RECOVERED_CD3F'),events)
+
+
+
+
+
+class CandidateRootRecoveryTests(unittest.TestCase):
+    """Rebind the SAME retirement engine to the exact new spent incident."""
+
+    def test_exact_slot_empty_config_delta(self):
+        if not m.CR_REVIEW.is_dir():self.skipTest('Requires exact private DEV candidate-root handoff')
+        for name,before,after,mode,gid in m.CR_PLAN:
+            old=(m.RF_REVIEW/name.lstrip('/')).read_bytes()
+            new=(m.CR_REVIEW/name.lstrip('/')).read_bytes()
+            self.assertEqual(hashlib.sha256(old).hexdigest(),before)
+            self.assertEqual(hashlib.sha256(new).hexdigest(),after)
+            if name.endswith('.json'):
+                a,b=json.loads(old),json.loads(new)
+                self.assertEqual({k for k in a['source_sha256'] if a['source_sha256'][k]!=b['source_sha256'][k]},
+                                 {'deployment/analytics_first_install.py'})
+                self.assertEqual(a['expected_workflow_sha'],b['expected_workflow_sha'])
+            else:self.assertEqual(new,old.replace(str(m.RF_ROOT).encode(),str(m.CR_ROOT).encode()))
+
+    def invoke(self,action,*,fail=False):
+        names=('SOURCE','D29_SHA','D29_ROOT','D29_CUSTODY','D29_PENDING_SHA',
+               'D29_REPLAY_SHA','D29_REQUEST','d29_records','d29_live','d29_selected_admission')
+        before={n:getattr(m,n) for n in names};seen=[]
+        def records(**kwargs):
+            self.assertEqual(kwargs,{'retirement_phase':'slot_empty','spent_run':47508092399})
+            self.assertEqual(m.D29_REQUEST,m.CR_REQUEST)
+            self.assertEqual(m.D29_REPLAY_SHA,m.CR_REPLAY_SHA)
+            self.assertEqual(m.D29_PENDING_SHA,m.CR_PENDING_SHA)
+            return b'original-new-spent-pending'
+        def recover(rows,pending,**kwargs):
+            self.assertEqual(kwargs,{'spent_run':47508092399})
+            self.assertEqual(m.D29_CUSTODY,m.CR_CUSTODY)
+            self.assertEqual(m.SOURCE,m.RF_ROOT)
+            self.assertEqual(m.D29_ROOT,m.CR_ROOT)
+            self.assertEqual(pending,b'original-new-spent-pending');seen.append('recover')
+            if fail:raise OSError('injected recovery failure')
+        with ExitStack() as stack:
+            for n in ('getuid','geteuid','getgid','getegid'):stack.enter_context(patch.object(m.os,n,return_value=0))
+            stack.enter_context(patch('socket.gethostname',return_value='omnilyzerdev'))
+            stack.enter_context(patch.object(m,'__file__',str(m.OPERATOR)))
+            stack.enter_context(patch.object(m,'parent_trusted'))
+            stack.enter_context(patch.object(m,'checked_read',return_value=b'rootoperator'))
+            for n in ('cr_prior_custody','cr_sources','cr_boundary','cr_live'):
+                stack.enter_context(patch.object(m,n))
+            stack.enter_context(patch.object(m,'cr_inputs',return_value=()))
+            original_records=stack.enter_context(patch.object(m,'d29_records',side_effect=records))
+            stack.enter_context(patch.object(m,'d29_recover',side_effect=recover))
+            try:
+                if fail:
+                    with self.assertRaises(OSError):m.cr_main([action])
+                else:m.cr_main([action])
+                self.assertIs(m.d29_records,original_records)
+                for n in names:
+                    if n!='d29_records':self.assertIs(getattr(m,n),before[n])
+            finally:
+                for n in names:
+                    if n!='d29_records':self.assertIs(getattr(m,n),before[n])
+        self.assertEqual(seen,[] if action=='--preflight-candidate-root-fix' else ['recover'])
+
+    def test_preflight_new_incident_binding_restored_without_recovery(self):
+        self.invoke('--preflight-candidate-root-fix')
+
+    def test_recovery_uses_new_incident_and_restores_global_bindings(self):
+        self.invoke('--recover-candidate-root-fix')
+
+    def test_failed_recovery_still_restores_global_bindings(self):
+        self.invoke('--recover-candidate-root-fix',fail=True)
+
+    def test_readonly_boundary_requires_actual_failed_executor_and_pending_loopback(self):
+        states={m.BROKER:('active','running','success'),m.SOCKET:('active','listening','success'),
+                m.EXECUTOR:('failed','failed','exit-code'),m.D29_LOOPBACK:('activating','auto-restart','exit-code')}
+        def state(unit):
+            a,b,c=states[unit];return dict(LoadState='loaded',ActiveState=a,SubState=b,Result=c)
+        with patch.object(m,'d29_unit_state',side_effect=state),patch.object(m,'verify_service_selection'):
+            m.cr_boundary()
+            states[m.EXECUTOR]=('inactive','dead','success')
+            with self.assertRaises(ValueError):m.cr_boundary()
+
+    def test_engine_manifest_binds_new_spent_run(self):
+        fixture=Docker29RecoveryTests()
+        events,states,files,error=fixture.transaction(spent_run=47508092399)
+        self.assertIsNone(error)
+        self.assertEqual(json.loads(files[m.D29_CUSTODY/'manifest.json'])['spent_run'],47508092399)
 
 
 if __name__=="__main__":

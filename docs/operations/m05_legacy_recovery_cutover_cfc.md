@@ -1,5 +1,87 @@
 # M05 Task14B P0: DEV-only recovery-aware immutable source cutover
 
+## Current: verified candidate-root defect after spent Task01447508092399
+
+The exact owner-approved270e stage and four-file switch completed with real
+UID991/UID990 owner signature, selected source/controller and unchanged replay
+checks. One approved Task01447508092399/attempt1 passed original OIDC/signature,
+owner, sealed-FD and replay gates and reached UID991 candidate_stage. It lawfully
+removed the old stopped0.15 blue under durable retirement, then returned503
+BEFORE pull. Signed0.16 green remains running/readyz200; original gen2 route
+is unchanged. Broker/socket active, executor failed, loopback fails closed on
+pending intent. This is NOT0.16.1 acceptance. The run/JTI is spent; no retry.
+
+Native read-only cause: candidate staging hardcoded the generation2/3
+`analytics-app-candidate` Compose root while generation4 loader correctly
+verified SHA-root270e. Compose/source hashes, mapped secret metadata/group,
+active signed green, empty blue, private network name/ID/internal, exact
+Composeconfigquiet and Composeps-empty ALL independently passed. Source fix
+uses the SAME protected loader's SHA-root/ordinary flag; old2/3 paths remain.
+The fixture now has a distinct legacy path and a real SHA-named temp tree.
+Missing/conflicting flags and legacy/foreign paths fail before Docker. Fixed
+candidate-phase diagnostics contain no payload, credentials or paths.
+
+### New exact source-only package, no new live authorization
+
+- PR316 runtime `90165c211c218588b3ca34e69ab4a8b26c4858c9`; only first-install
+  changes from270e, hash `15e5b9b3d288f051482dc81849f8781dbfe9a6452924b434954e84efad534ae3`.
+  Executor71325648/journalede2d069 and shared replay/controller/policy unchanged.
+- Stage operator `499123c218b4478ef38f613f9a0219f309478ab04d4039f15718c5052921e8bd`,
+  manifest `bf4bb08305c54e48cb57a89ea70078114f2e37ac75c6e3017833c11e2f2de40f`.
+- Recovery operator `54437399e1932b1e5ffd91bc301128b10d7ba3133601ce7fe11384fc3ce55e0d`.
+  New explicit --preflight-candidate-root-fix / --recover-candidate-root-fix
+  binds only the observed incident. It reuses the existing durable retirement
+  engine with fixed new incident values, restoring temporary module bindings
+  even on preflight/error. Historical modes retain their original default pins.
+- Exact new slot_empty pending SHA
+  `0cdc280d49bef15766a46aa0dc4d33d1a7ef1822fa3a45e1cf90195f376ae578`,
+  request `38978f3dd0fe7a0951e08c75da39b78e5b8be9e0e418f9f7c88b0ac6009c3257`,
+  replay `b1240dcaa98ab9888b1aec094d19a08eb59dfd4b0c66a7fe960f2dc53955f688`.
+  Current270e config/drop-ins and three prior custodies must match. Blue must
+  actually be absent and exact signed green/private rules remain unchanged.
+- New one-use root0700 custody `.m05-candidate-root-fix-47508092399`.
+  Root0600 original pending/four beforeimages/manifest are fsynced before stops;
+  the original UID991 pending is exclusively archived, four configs select new
+  immutable9016, REAL UID991 baseline admission precedes starts, then live
+  route/source/controller/replay checks. No image/SQL/replay/route mutation or
+  old-request retry. Failure records exact trusted phase, restores original
+  slot_empty and270e bytes and leaves controllers quiesced. No blind retry.
+- Before eventual approved install, preserve current stage737cf2 and
+  recovery7c6646 exclusively root0600; preserve all three prior root custodies,
+  old request files/markers and OWNER_GO receipts. New9016 generation/operators
+  are NOT installed on the host, and new custody remains absent.
+
+### Actual qualification
+
+Eight affected runtime modules: local Python3.14 and actual unprivileged DEV
+Python3.12.3 **381 tests,380PASS/1platformskip**. The first local full suite had
+an existing multiprocess replay race assertion (4 instead of5 replay losers);
+that unchanged test passed separately, and full suites subsequently passed.
+No assertion, timeout or shared replay source was weakened.
+
+Native root read-only stage assembly76/76/import61 PASS; incident component
+matrix6/6 PASS, including exact new spent records and remaining private route.
+Private copy-on-write namespace: actual root76-file stage, exclusive pending
+archive, real four-file switch, REAL new UID991 admission and generation4
+Compose-root equality PASS. Injected socket-start failure records phase/return1
+and restores the actual original pending/four files, quiescing controllers
+PASS. PID1/managerselection are simulated, explicitly NOT actual recovery.
+No host mutation, replay change, dispatch, signing or PROD in qualification.
+
+Proposed next request inputSHA256
+`f581d42830c4534e4bc062f085828eec9cfe0b12930c8c4ebd46f28b6fe27b40`
+changes only installed_commit from spentinputfda0b8 to9016. Existing CI producer
+validation PASS. Same original Task01344025756074 and signed OCIc155f108; no
+rebuild/resign. No new dispatchmarker. A NEW exact owner GO must cover these
+changed root bytes, the same bounded author-review policy alternative and ONE
+fresh Task014 after actual recovery/entrychecks. No PROD.
+
+Codex authored the correction and operator: developer evidence, not independent
+approval. Skipped external review grants none. Issue281 is canonical. The
+previous270e GO was fully executed and does not silently authorize this new
+incident recovery or another Task014. Earlier evidence follows as history.
+
+
 ## Current: recovered cd3f baseline; reviewed completion correction (5 December)
 
 The owner-approved **be6a0d8** separate resume was actually executed ONCE and
