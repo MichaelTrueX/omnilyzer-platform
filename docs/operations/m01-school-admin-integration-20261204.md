@@ -69,9 +69,11 @@ maintenance interval with the provider stopped and no other volume consumer.
 The operator checks native clean shutdown, reads the existing volume through
 a read-only mount, and stores the archive in root-only local custody. It tests
 recovery in an isolated scratch volume against the original realm name. A
-verified receipt includes the archive SHA256. Review the receipt before any
-private provider import. This checkpoint does not establish TLS, verify live
-signing keys or authorize Keycloak activation.
+verified receipt includes the archive SHA256. Preserve a failed attempt directory
+without a verified receipt for the authorized operator to examine. A failed
+attempt requires a fresh approved decision before another capture. Review the
+receipt before any private provider import. This checkpoint does not establish
+TLS, verify live signing keys or authorize Keycloak activation.
 
 ## Current result, 4 December 2026
 

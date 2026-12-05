@@ -30,6 +30,7 @@ IMAGE = "postgres@sha256:cf78e76683b9ca8c5733cbbdce6c9262b45b6767934dd0a95e671f9
 IMAGE_ID = "sha256:75f5a96988cdf694a215073c3e9c001b706b371e2f94df3967f2efdec2787f6b"
 DOCKER = ["/usr/bin/docker", "--host=unix:///var/run/docker.sock"]
 PGDATA = "/var/lib/postgresql/data"
+VOLUME_ROOT = Path("/var/lib/docker/volumes")
 ARCHIVES = Path("/var/backups/omnilyzer-keycloak-dev")
 INSTALLED = Path("/usr/local/libexec/omnilyzer-keycloak-private-dev-checkpoint.py")
 BASELINE_REALM = "omnilyzer-dev"
@@ -97,11 +98,13 @@ def plan():
             or not meta.get("CreatedAt")):
         raise RuntimeError("Provider volume driver, label or creation identity drifted")
     require_unused(SOURCE_VOLUME)
+    read_only_mount(meta)
     return {
         "scope": "one local cold Keycloak checkpoint and isolated restore",
         "host": HOST,
         "volume": SOURCE_VOLUME,
         "volume_created": meta["CreatedAt"],
+        "volume_mountpoint": meta["Mountpoint"],
         "compose_sha256": COMPOSE_SHA,
         "postgres_image": IMAGE,
         "postgres_image_id": IMAGE_ID,
@@ -110,17 +113,26 @@ def plan():
     }
 
 
-def mount(volume, readonly=False):
-    """Bind exactly one named volume at the pinned image data directory."""
-    setting = f"type=volume,src={volume},dst={PGDATA}"
-    return setting + ",readonly" if readonly else setting
+def read_only_mount(meta):
+    """Use an existing local mountpoint so Docker cannot recreate a missing source volume."""
+    volume = meta["Name"]
+    expected = VOLUME_ROOT / volume / "_data"
+    if (not volume or any(char not in "abcdefghijklmnopqrstuvwxyz0123456789-_" for char in volume)
+            or meta["Driver"] != "local" or meta.get("Options") or meta["Mountpoint"] != str(expected)):
+        raise RuntimeError("Unexpected local volume mountpoint")
+    return f"type=bind,src={expected},dst={PGDATA},readonly"
+
+
+def scratch_mount(volume):
+    """Attach only the disposable writable target without image copy-up."""
+    return f"type=volume,src={volume},dst={PGDATA},volume-nocopy"
 
 
 # Section: Shared cold capture and disposable restore verification.
-def require_clean_shutdown(volume):
+def require_clean_shutdown(meta):
     """Use the matching native tool against a read-only mount without network access."""
     output = docker("run", "--rm", "--pull", "never", "--network", "none", "--read-only",
-                    "--user", "70:70", "--mount", mount(volume, readonly=True),
+                    "--user", "70:70", "--mount", read_only_mount(meta),
                     "--entrypoint", "pg_controldata", IMAGE, PGDATA).stdout.decode()
     states = [line.split(":", 1)[1].strip() for line in output.splitlines()
               if line.startswith("Database cluster state:")]
@@ -167,27 +179,38 @@ def wait_postgres(container):
     raise RuntimeError("Scratch PostgreSQL did not become ready")
 
 
-def stop_test(container):
-    """Stop the exact container ID created here and wait for its automatic removal."""
-    docker("stop", "--time", "8", container, check=False)
-    for _ in range(40):
-        if docker("inspect", container, check=False).returncode:
-            return
-        time.sleep(0.25)
-    raise RuntimeError("A tracked test container requires cleanup")
+def start_test(name, *args):
+    """Create before starting so a launch timeout still has a cleanup identity."""
+    docker("create", "--name", name, "--pull", "never", "--network", "none", *args)
+    docker("start", name)
+
+
+def test_names():
+    """Require a successful daemon read to establish whether a test container remains."""
+    output = docker("ps", "-a", "--format", "{{.Names}}").stdout
+    return output.decode().splitlines()
+
+
+def stop_test(name):
+    """Remove only the named scratch container, including after a launch timeout."""
+    if name in test_names():
+        docker("stop", "--time", "8", name, check=False)
+        docker("rm", "-f", name)
+    if name in test_names():
+        raise RuntimeError("A tracked test container requires cleanup")
 
 
 def restore_verify(archive):
     """Recover the archive to a fresh networkless volume and validate the original realm."""
     verify_archive_members(archive)
     scratch = make_scratch_volume()
-    container = None
+    container = scratch + "-restore"
     try:
         with archive.open("rb") as stream:
             docker("run", "--rm", "--pull", "never", "--network", "none", "-i",
-                   "--mount", mount(scratch), "--entrypoint", "tar", IMAGE,
+                   "--mount", scratch_mount(scratch), "--entrypoint", "tar", IMAGE,
                    "-xpf", "-", "-C", PGDATA, stdin=stream, timeout=120)
-        require_clean_shutdown(scratch)
+        require_clean_shutdown(volume_meta(scratch))
         # This HBA applies to the disposable Unix-socket process only.
         native = (
             "umask 077; printf '%s' \"$1\" > /tmp/m01-restore-hba.conf; "
@@ -195,9 +218,8 @@ def restore_verify(archive):
             "-c unix_socket_directories=/var/run/postgresql -c hba_file=/tmp/m01-restore-hba.conf "
             "-c logging_collector=off -c log_statement=none -c log_min_error_statement=panic"
         )
-        container = docker("run", "-d", "--rm", "--pull", "never", "--network", "none",
-                           "--user", "70:70", "--mount", mount(scratch), "--entrypoint", "sh",
-                           IMAGE, "-ec", native, "m01-restore", RESTORE_HBA).stdout.decode().strip()
+        start_test(container, "--user", "70:70", "--mount", scratch_mount(scratch),
+                   "--entrypoint", "sh", IMAGE, "-ec", native, "m01-restore", RESTORE_HBA)
         wait_postgres(container)
         result = docker("exec", "--user", "70:70", container, "psql", "-XAtw", "-h", "/var/run/postgresql",
                         "-U", "keycloak", "-d", "keycloak", "-v", "ON_ERROR_STOP=1",
@@ -205,27 +227,32 @@ def restore_verify(archive):
         if result != b"t":
             raise RuntimeError("Restored Keycloak database or original realm did not verify")
     finally:
-        if container:
-            stop_test(container)
+        stop_test(container)
         docker("volume", "rm", scratch)
 
 
-def checkpoint(volume, folder):
+def checkpoint(volume, folder, *, approved_scope=None):
     """Archive a cold source read-only and validate a real PostgreSQL restore."""
     require_unused(volume)
     meta = volume_meta(volume)
-    require_clean_shutdown(volume)
+    if approved_scope is not None and (
+        meta["CreatedAt"] != approved_scope["volume_created"]
+        or meta["Mountpoint"] != approved_scope["volume_mountpoint"]
+        or plan() != approved_scope
+    ):
+        raise RuntimeError("Approved source volume or configuration changed before capture")
+    require_clean_shutdown(meta)
     archive = folder / "keycloak-pgdata.tar"
     with archive.open("xb") as stream:
         docker("run", "--rm", "--pull", "never", "--network", "none", "--read-only",
-               "--user", "70:70", "--mount", mount(volume, readonly=True), "--entrypoint", "tar",
+               "--user", "70:70", "--mount", read_only_mount(meta), "--entrypoint", "tar",
                IMAGE, "-cf", "-", "-C", PGDATA, ".", stdout=stream, timeout=120)
         stream.flush()
         os.fsync(stream.fileno())
     require_unused(volume)
     if volume_meta(volume) != meta:
         raise RuntimeError("Source volume metadata changed while archiving")
-    require_clean_shutdown(volume)
+    require_clean_shutdown(meta)
     before = sha256(archive)
     restore_verify(archive)
     if sha256(archive) != before:
@@ -241,12 +268,11 @@ def rehearse():
     """Exercise the same cold-checkpoint path using a disposable database."""
     check_runtime()
     volume = make_scratch_volume()
-    container = None
+    container = volume + "-seed"
     try:
-        container = docker("run", "-d", "--rm", "--pull", "never", "--network", "none",
-                           "--mount", mount(volume), "-e", "POSTGRES_HOST_AUTH_METHOD=trust",
-                           "-e", "POSTGRES_USER=keycloak", "-e", "POSTGRES_DB=keycloak",
-                           IMAGE, "-c", "listen_addresses=").stdout.decode().strip()
+        start_test(container, "--mount", scratch_mount(volume), "-e", "POSTGRES_HOST_AUTH_METHOD=trust",
+                   "-e", "POSTGRES_USER=keycloak", "-e", "POSTGRES_DB=keycloak",
+                   IMAGE, "-c", "listen_addresses=")
         wait_postgres(container)
         docker("exec", "--user", "70:70", container, "psql", "-Xw", "-h", "/var/run/postgresql", "-U",
                "keycloak", "-d", "keycloak", "-v", "ON_ERROR_STOP=1", "-c",
@@ -259,20 +285,23 @@ def rehearse():
         else:
             raise RuntimeError("An in-use source volume was accepted")
         stop_test(container)
-        container = None
         with tempfile.TemporaryDirectory(prefix="m01-checkpoint-qa-") as directory:
             digest = checkpoint(volume, Path(directory))
             print("M01_PRIVATE_DEV_COLD_CHECKPOINT_REHEARSAL_PASS sha256=" + digest)
     finally:
-        if container:
-            stop_test(container)
+        stop_test(container)
         docker("volume", "rm", volume)
 
 
-def require_restore_space():
-    """Reserve headroom for the archive and disposable restore on both local filesystems."""
+def require_restore_space(approved_scope):
+    """Recheck the approved source before measuring headroom for archive and restore."""
+    meta = volume_meta(SOURCE_VOLUME)
+    if (meta["CreatedAt"] != approved_scope["volume_created"]
+            or meta["Mountpoint"] != approved_scope["volume_mountpoint"]
+            or plan() != approved_scope):
+        raise RuntimeError("Approved source volume or configuration changed before sizing")
     measure = docker("run", "--rm", "--pull", "never", "--network", "none", "--read-only",
-                     "--user", "70:70", "--mount", mount(SOURCE_VOLUME, readonly=True),
+                     "--user", "70:70", "--mount", read_only_mount(meta),
                      "--entrypoint", "du", IMAGE, "-sk", PGDATA, timeout=60).stdout.split()
     source_bytes = int(measure[0]) * 1024
     docker_root = Path(docker("info", "--format", "{{.DockerRootDir}}").stdout.decode().strip())
@@ -291,6 +320,27 @@ def sync_directory(path):
         os.close(descriptor)
 
 
+def publish_verified(folder, evidence):
+    """Publish a complete receipt only after durable backup and restore validation."""
+    sync_directory(folder)
+    sync_directory(folder.parent)
+    sync_directory(folder.parent.parent)
+    pending = folder / ".verified.pending"
+    verified = folder / "verified.json"
+    with pending.open("xb") as receipt:
+        receipt.write(json_bytes(evidence))
+        receipt.flush()
+        os.fsync(receipt.fileno())
+    os.link(pending, verified, follow_symlinks=False)
+    try:
+        pending.unlink()
+        sync_directory(folder)
+    except OSError:
+        verified.unlink()
+        sync_directory(folder)
+        raise
+
+
 def capture(approval):
     """Require an approved exact plan and installed root custody before reading DEV data."""
     module = Path(__file__)
@@ -307,18 +357,12 @@ def capture(approval):
     info = ARCHIVES.lstat()
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or stat.S_IMODE(info.st_mode) != 0o700:
         raise RuntimeError("Checkpoint directory is not root-only")
-    require_restore_space()
+    require_restore_space(scope)
     run_directory = ARCHIVES / digest
     run_directory.mkdir(mode=0o700)
-    backup = checkpoint(SOURCE_VOLUME, run_directory)
-    with (run_directory / "verified.json").open("xb") as receipt:
-        receipt.write(json_bytes({**scope, "plan_sha256": digest, "archive_sha256": backup,
-                                  "restored_legacy_realm": BASELINE_REALM}))
-        receipt.flush()
-        os.fsync(receipt.fileno())
-    sync_directory(run_directory)
-    sync_directory(ARCHIVES)
-    sync_directory(ARCHIVES.parent)
+    backup = checkpoint(SOURCE_VOLUME, run_directory, approved_scope=scope)
+    publish_verified(run_directory, {**scope, "plan_sha256": digest, "archive_sha256": backup,
+                                     "restored_legacy_realm": BASELINE_REALM})
     print(f"M01_PRIVATE_DEV_COLD_CHECKPOINT_VERIFIED plan={digest} archive={backup}")
 
 
