@@ -65,3 +65,7 @@ Earlier target fcd56406 is superseded. Current staged source is de66cb459eaeb801
 ## Current source correction (5 December 2026)
 
 The earlier status and hashes above are historical. The reviewed source candidate is `d4366d8f4352690173d9452223e84827b102be70`, with manifest SHA256 `c634ca71eac56e76560e53d30fac3148c41158bd283677c626254f0e78d98a9c`. This is source-only and grants no root action. Current DEV availability is documented in Issue #281.
+
+## Bounded probe correction
+
+Target `baa5e1ded66343fd1c2a257771e1e76bd5a86897` supersedes the previous target. Manifest SHA256 `5d26b33b72858c05a184f71bc6af0a1c37a77fbf09b41453866ea5af20c6904a`. Source review only; no root approval.
