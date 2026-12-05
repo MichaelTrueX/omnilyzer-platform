@@ -6,6 +6,7 @@ Related: deployment/analytics_legacy_0160_migration.py,
 from __future__ import annotations
 
 import copy
+from io import StringIO
 import os
 import sqlite3
 import tempfile
@@ -95,6 +96,31 @@ class HistoricalRootOATLineageTests(unittest.TestCase):
         with patch("deployment.analytics_legacy_0160_migration.subprocess.run",
                    side_effect=intercepted):
             self.assertIsNone(_live_uid991_route(chosen))
+
+    def test_probe_diagnostic_never_echoes_untrusted_stderr(self):
+        output = StringIO()
+        def failed(args, **kwargs):
+            kwargs["stderr"].write(b"secret probe marker /private/path")
+            return SimpleNamespace(returncode=7, stdout="")
+        with (patch("deployment.analytics_legacy_0160_migration.subprocess.run", side_effect=failed),
+              patch("deployment.analytics_legacy_0160_migration.os.getuid", return_value=0),
+              patch("deployment.analytics_legacy_0160_migration.os.geteuid", return_value=0),
+              patch("sys.stderr", output), self.assertRaises(ValueError)):
+            _live_uid991_route(Path("/reviewed"))
+        self.assertIn("operation=uid991_route_probe returncode=7 stderr_present=1", output.getvalue())
+        self.assertNotIn("secret", output.getvalue())
+        self.assertNotIn("/private/path", output.getvalue())
+
+    def test_main_root_diagnostic_has_phase_and_safe_exception_category(self):
+        output = StringIO()
+        with (patch("deployment.analytics_legacy_0160_migration.os.getuid", return_value=0),
+              patch("deployment.analytics_legacy_0160_migration.os.geteuid", return_value=0),
+              patch("deployment.analytics_legacy_0160_migration.sys.argv", ["operator", "--preflight", "d" * 40]),
+              patch("deployment.analytics_legacy_0160_migration._preflight", side_effect=OSError("secret path")),
+              patch("sys.stderr", output)):
+            self.assertEqual(main(), 3)
+        self.assertIn("operation=preflight category=OSError", output.getvalue())
+        self.assertNotIn("secret", output.getvalue())
 
     def test_failure_or_unknown_database_replay_result_denied(self):
         for key,value in (("pass",False),("database_unchanged",False),
