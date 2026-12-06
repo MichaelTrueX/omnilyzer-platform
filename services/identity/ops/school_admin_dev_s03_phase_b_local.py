@@ -31,7 +31,7 @@ TRANSPORT_SHA = "b95580210a09e10603559ea54366a263b10daf2b76d91cb19f3a49fef11fee0
 RENDERER_SHA = "6fabf1ec9b67dc6c96e5e1fec42de37894733b68cd0360b0b44a5df371d023f8"
 TRANSPORT = Path("/root/s03_admin_dev_transport_resume.py")
 EVIDENCE_SCOPE = "synthetic signed DEV identity only"
-APPROVE = "GODKEND PHASE B"
+APPROVE = "GODKEND"
 
 
 class Hold(RuntimeError):
@@ -157,7 +157,7 @@ def confirm():
         console.write("Jeg erklærer de syntetiske testprofiler forfatter og reviewer som 18+ og\n"
                       "godkender højst 24 timers adgang til QA ONLY school A / QA ONLY program A.\n"
                       "Den tredje profil forbliver uden adgang. Kun i et eksklusivt vindue uden andre\n"
-                      "S03 DBA-skrivninger. Skriv GODKEND PHASE B for at bekræfte: ")
+                      "S03 DBA-skrivninger. Skriv GODKEND for at bekræfte: ")
         console.flush()
         ready, _, _ = select.select([answer], [], [], 120)
         need(ready, "Owner confirmation timed out before any write")

@@ -1183,3 +1183,15 @@ decline and exact-phrase paths. Bounded independent source review passed.
 Only a local root execution and the owner's actual terminal statement
 can supply real Phase B authorization. No Phase B write to the active
 DEV database has been performed by this preparation.
+
+### Owner terminal confirmation uses one word
+
+The owner terminal passed both preflights twice and entered `GODKEND`.
+The earlier exact-phrase matcher stopped before creating any operation
+receipt or submitting SQL. Use only the updated operator at SHA-256
+`c6b5a6b73d897e856ecf075f03b35a50e0c67f8598a2b25b274889f43185c0d8`.
+The prompt and exact comparison now use `GODKEND`. No input from the
+earlier declined attempts is carried forward. The declared scope,
+read-only preflight, protected custody, duration and transaction bytes
+are unchanged. Controlling-terminal test process 2799454 passed the
+exact one-word approval, explicit decline and blank-answer cases.
