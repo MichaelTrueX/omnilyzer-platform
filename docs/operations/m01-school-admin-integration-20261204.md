@@ -812,3 +812,39 @@ PostgreSQL 16/main online on port 5432 and
 `sumlaude-school-admin-dev.service` not installed/inactive. The installer
 is consumed and must not be reapplied. The separate Keycloak and private
 BFF acceptance steps remain pending.
+
+### Private BFF package staged and smoke-tested - 6 December 2026
+
+The inactive package is staged with mode 0400 on `truexdevelopment` at
+`/home/trusthansen/.local/share/m01-bff-inactive-830f0d5-9vugzc8x/school-admin-dev-bff.tar.gz`.
+Archive SHA-256 `fe299f9c6a4b0b120e4deb0d5b50b0ecd3ae8ea151e7ef05ac53a6ed23cf14f9`.
+Embedded manifest SHA-256
+`e7a7909579b5489adb218d1059b25526889a2699403bddc30e677cbacd036c8a`.
+
+The package contains the application from
+`830f0d5abbf253b604fe404d086ba9ef2fad3c45`, the inactive unit from
+`aeeaca11ff809950badd49756205b8f2f6037dd0`, the existing 13 pinned
+wheels, and their checksums. The runtime source bytes also match PR #320
+at the packaging commit. It contains no credentials or copied virtualenv.
+Any future install must verify these exact bytes, build the environment
+offline at its final path, and retain the current activation requirements.
+
+From freshly extracted package bytes, the offline dependency check and
+Django deployment check passed. Django reported the existing W005 and
+W021 HSTS warnings for subdomain inclusion and preload. The tested
+systemd unit used temporary executable paths and passed syntax validation.
+Gunicorn started on a temporary private Unix socket. Actual HTTP
+requests returned an unauthenticated session, denied the administrator
+POST without CSRF, returned 404 for a learner route, and rejected the
+public product host. All requests used synthetic configuration.
+Process 2636979 exited 0 and the temporary process and files were
+removed. Host readback afterward showed the BFF unit absent/inactive.
+
+This confirms runnable package inputs independently of the installed
+session database. The real HTTPS route, signed Keycloak login, and
+S03 Phase B bindings remain outside this smoke test. The next integration
+dependency is the approved live qualification of the private provider and
+the verified synthetic subject handover required by
+[S03 PR #389](https://github.com/MichaelTrueX/SHSLearningStudio/pull/389#issuecomment-7408066989).
+The provider execution restriction and activation marker requirements
+remain in force.
