@@ -755,3 +755,40 @@ Source preparation only. The reviewed host preimage was not read into the
 helper and the proposed hash has not been computed on the host. No HBA or
 role/database change has been applied. The separate Keycloak qualification
 remains pending.
+
+### Approved DBA installer
+
+The local DBA entry point is
+`services/identity/ops/school_admin_dev_session_install.py`, SHA-256
+`279d099e8e55b26d666fd5aaf4e609b16439a913f33e07b9fd41862df5338b5d`.
+It requires the reviewed HBA helper and the existing staged offline wheels
+at their exact hashes. Run the reviewed installer bytes using the local
+privileged bootstrap's in-memory SHA-256 check. Keep the existing SSH/DBA
+recovery access open. The operator checks the exact host and cluster again,
+locks the dedicated config scope, and takes a root-only backup before
+changing the HBA. If the HBA phase fails before role creation, it can
+restore the byte-exact original, signal a reload through the local DBA,
+and verify fresh DBA access. This recovery receipt covers disk contents
+and a fresh connection. It does not independently prove the timing of
+the restored rules' reload.
+
+The initial database admits no connections until PUBLIC access is revoked.
+The application role stays NOLOGIN through Django migration and the
+matched-rule and rejection proofs. The credential fragment is created
+with mode 0600 in the existing protected config directory under
+`identity-session-db.env.pending`, which the BFF unit does not consume.
+On a caught failure after LOGIN may have been enabled, the operator
+disables LOGIN and drains only sessions for this role. After a later-phase
+failure it preserves the restrictive HBA, the database, and the protected
+recovery state for DBA review. Do not repeat apply on partial state.
+
+A disposable unprivileged PostgreSQL 16.15 fixture completed the apply
+path and an injected pre-role HBA failure. It verified exact HBA rollback,
+fresh DBA access, the actual Django 6.1 migrations, matched SCRAM while
+NOLOGIN, explicit cross-database and socket denials, session DML through
+the restricted role, and the protected fragment's mode. The fixture used
+temporary paths and an ephemeral port. Independent source review passed
+for the installer hash above. The owner approved this specific DEV
+installation. Persistent host apply requires the local DBA because the
+remote terminal blocks sudo. No production, provider or BFF activation is
+part of this operation.
