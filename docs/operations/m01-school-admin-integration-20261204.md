@@ -896,3 +896,32 @@ pilot, changed original signing keys, wrong revocation endpoint and
 malformed S256 metadata. Bounded independent source review passed.
 No actual provider process or network exposure was started. This path
 does not invoke the held Admin API operator.
+
+### Local pilot realm qualified | 6 December 2026
+
+The owner approved the two-phase local operation at exact PR #320 commit
+`f90c8648d0f58a85115fdf934b19f6c267030d49`. The current volume identity
+matched the verified cold checkpoint. The baseline served
+`omnilyzer-dev` with its expected OIDC endpoints and public signing keys,
+and the pilot realm returned 404. Both baseline containers stopped
+cleanly before startup with the dedicated import mount.
+
+The second startup served both exact issuers from the existing
+PostgreSQL volume on `truexdevelopment`. The read-only check returned
+`original_keys_preserved=true` and
+`M01_PILOT_REALM_LOOPBACK_QUALIFICATION_PASS` (process 2709150, exit 0).
+The original JWKS SHA-256 before and after was
+`6ee9204d8c39534a0fa09f199ca2e6115056eeeffdad51a8e31ce33434cceffa`.
+Pilot JWKS SHA-256 was
+`0da303edc833e34cef3e33f902f27c538b130a4185d35e2356bfff4b3cc429ca`.
+Host receipts are under
+`/home/trusthansen/.local/share/m01-keycloak-local-qualification-f90c864`.
+The approved import used the disabled client and synthetic user input.
+The operation made no client or user activation calls.
+
+The host still has the two approved images, original database volume,
+restart=no, Keycloak bound to 127.0.0.1:18080, no published PostgreSQL
+port, and no Tailscale Serve or Funnel route. This closes local issuer
+qualification for the declarative startup path. The attempt is complete
+and must not be repeated. The private HTTPS route, actual signed pilot
+logins, S03 Phase B binding and private BFF activation remain open.
