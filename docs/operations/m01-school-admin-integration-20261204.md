@@ -1024,10 +1024,8 @@ does not establish adult declaration, school membership or S03 scope.
 Synthetic fixtures verified the login action and callback checks,
 wrong-subject rejection, cleanup, and protected receipt. Real public
 OIDC verification also proved rejection of a synthetic change in a
-forced JWKS refresh. Bounded independent source review passed. The
-provider still rejects the disabled client before any credential
-submission. No actual signed user login or protected subject receipt
-has yet been produced.
+forced JWKS refresh. Bounded independent source review passed. Before the activation recorded below, the provider rejected the
+disabled client before any credential submission.
 
 The next approval is specifically for the existing
 `sumlaude-school-admin-dev` client and the three imported
@@ -1041,3 +1039,40 @@ the legacy realm and S03 authorization stay outside this operation.
 On unsuccessful verification, disable the four objects before treating
 the operation as complete. The earlier held Admin API apply is not part
 of this procedure.
+
+### Actual signed synthetic pilot login | 6 December 2026
+
+The owner approved activation of the existing pilot client and the three
+imported synthetic identities. The exact
+[activation operator](../../services/identity/ops/school_admin_dev_enable_synthetics.py)
+was independently source-reviewed at SHA-256
+`9fd021793668b3506543c77f52e4731ec7e2289edb553c1598b98997bf911901`.
+It verified the current loopback runtime and pilot signing keys before
+local DEV management authentication. It confirmed the exact four
+objects were disabled, the three users were unique and held no
+application or management authority, admin-event details were disabled,
+and the confidential PKCE client used only the existing callback. The
+operation enabled only those four objects in the dedicated pilot.
+
+Actual authorized process 2758418 completed with exit 0 and
+`M01_SIGNED_DEV_PILOT_PASS identities=3`. Each synthetic account
+completed its own authentic Authorization Code + PKCE exchange over the
+established private HTTPS route. The unchanged product verifier
+validated the actual RS256 signature, issuer, client audience, expiry
+and nonce. Each subject matched the exact imported account and refresh
+revocation succeeded for all three.
+
+The protected signed-subject receipt was read back at
+`/home/trusthansen/.local/share/m01-pilot-signed-6e063ed/signed-subjects.json`,
+SHA-256
+`6c771f583894fba3984be155fb827c508f1f1d7a5f344f6118d2f0113665b081`.
+The owner-only 0600 receipt contains exactly three distinct opaque
+subject IDs for author, reviewer and unbound. Credentials remain in
+a separate mode-0600 file in the same mode-0700 directory. Neither was
+published. The activation attempt is complete and must not be replayed.
+
+This supplies genuine signed principals for S03 Phase B. The receipt
+does not assert adult declaration or school authorization. S03 must
+still bind controlled declaration and scoped admission evidence to
+author/reviewer and preserve the negative account without a binding.
+The actual BFF/S03 browser acceptance remains a later operation.
