@@ -971,3 +971,25 @@ node DNS name. Live HTTPS installation requires the local root operator.
 After it succeeds, verify the certificate, issuer and explicit path
 denials from an authorized separate Tailscale peer. No Keycloak client,
 test user or S03 authorization change is part of this operation.
+
+### Private HTTPS verified from a separate Tailnet node | 6 December 2026
+
+The owner ran the exact local installer staged from
+`db4fafa5e7e3ca8d1770dcde136432b390effa28` and returned
+`M01_DEV_TAILNET_HTTPS_PASS` and
+`M01_EXISTING_NGINX_TLS_VHOSTS_PRESERVED`. The host readback also showed
+Nginx active and empty Serve and Funnel configurations.
+
+A separate authorized peer, `omnilyzerdev`, verified the TLS
+certificate with its system CA store, the exact pilot OIDC issuer and
+the same JWKS SHA-256 as the loopback receipt. Both IPv4 and IPv6 peer
+requests returned HTTP 404 for the administration path, master realm,
+original realm and health path. IPv4 used normal MagicDNS resolution.
+The peer's IPv6-only lookup did not resolve the hostname, so the IPv6
+probe selected the pinned Tailnet IPv6 address while retaining the
+issuer hostname for SNI and certificate verification. External proof
+processes 3518340 (IPv4) and 3518524 (IPv6).
+
+This closes the private HTTPS route milestone. The pilot client and
+test-user activation, signed login, S03 Phase B and BFF acceptance
+remain pending.
