@@ -1148,3 +1148,38 @@ local operation still requires the owner decision for the protected
 scope digest `7e96c9537b0471a0b191461010b943ac96f150051e61ddfe3b4bb1623bff28dd`,
 real synthetic declaration evidence bound to the signed principals,
 and an exact reviewed local execution path.
+
+### Attended local Phase B operator prepared
+
+The [local root operator](../../services/identity/ops/school_admin_dev_s03_phase_b_local.py)
+is reviewed at SHA-256
+`16144662555365c20b9de86be4c4dca0872f5dad6d2c5204d2bc5eebda25585e`.
+It loads the installed, root-owned Phase A resume source and the exact
+Phase B renderer from hash-verified buffers. It also binds the existing
+protected scope and signed receipt. It uses the original Phase A lock
+and rechecks the installed replacement, socket, normalized schema and
+unbound Phase A baseline in a read-only transaction.
+
+The local owner runs the checksum-bound root preflight first. The apply
+mode repeats the preflight and asks on the controlling terminal for the
+actual synthetic 18+ declaration for both signed test profiles and at
+most 24 hours of access to the one QA school/programme. The owner must
+confirm the exclusive S03 write window before typing the exact phrase.
+A refusal or timeout creates no receipt and submits no SQL. An accepted
+answer is recorded once, with separate subject-bound declaration
+digests, before submitting the previously qualified transaction. A
+separate protected readback verifies both exact links and the unbound
+negative. The durable attempt marker prevents replay on uncertain
+outcomes. Each granted link expires automatically, and an unclear
+outcome requires read-only reconciliation through the existing DBA path.
+
+The exact owner operator ran on the restored disposable PostgreSQL
+16.15 schema (process 2790026, exit 0) with the live-target/root directory
+checks replaced by fixture boundaries. The real SQL execution proved
+refusal before writes, successful admission and readback for the two
+synthetic fixture subjects, and replay refusal. A separate controlling
+pseudoterminal exercise (process 2790302, exit 0) verified both the
+decline and exact-phrase paths. Bounded independent source review passed.
+Only a local root execution and the owner's actual terminal statement
+can supply real Phase B authorization. No Phase B write to the active
+DEV database has been performed by this preparation.
