@@ -686,13 +686,72 @@ or bypass the privilege boundary. A proposed documentation edit with
 a local DBA command example was rejected by the remote command control;
 the executable example is omitted, not rerouted.
 
-Remaining actual session-store prerequisites: trusted local DBA read-only
-evidence of exact cluster and HBA identity/hash, valid existing HBA rule
-parse, absence of intended database/role, current authentication and
-logging policy. Then review the narrowly scoped install/recovery operation
-that preserves unrelated access, root-owned runtime, separate session
-database and identity environment. No actual installation authorization
-or root action requested by this qualification. No provider execution
-or retry, no actual credentials, new live DB, service, root or PROD
-mutation. Keycloak qualification remains blocked and live provider apply
-remains hard-disabled. M01 is the appointed responsible operator.
+The later local DBA readback and source-only installation proposal are
+recorded below. The disposable qualification did not apply any host change.
+Keycloak qualification remains blocked and live provider apply remains
+hard-disabled. M01 is the appointed responsible operator.
+
+## DBA-reviewed DEV HBA preimage and proposed installation - 6 December 2026
+
+The local DBA readback identified `truexdevelopment` PostgreSQL 16.15 on
+`localhost:5432`, data directory `/var/lib/postgresql/16/main`, and the
+protected `/etc/postgresql/16/main/pg_hba.conf`. It reported 12 rules from
+one file with no parse errors, no database or role named
+`m01_school_admin_dev_identity`, and `scram-sha-256` password encryption.
+The SHA-256 in `services/identity/ops/school_admin_dev_session_hba.py`
+pins that exact HBA file. The last two rules reported use `trust`, so the
+role-specific rules must take precedence before the new role can log in.
+
+The proposed HBA is the exact seven-line block shared with the disposable
+session-store test, followed by every original byte. Access for this role
+requires SCRAM on IPv4 loopback and the exact session database. Unix socket,
+other database, other IPv4, all IPv6 and physical replication attempts match
+explicit reject rules. The helper prints only the original and proposed
+hashes when given the reviewed preimage on standard input. It refuses a
+changed preimage. Its reverse returns the exact original bytes only when
+the current file matches the complete proposed HBA.
+
+This is the installation order to review for the local DBA:
+
+1. Confirm the target cluster, HBA path, file ownership/mode, pinned hash,
+   absent role/database and current logging and authentication settings.
+   Keep the DBA connection open, serialize HBA edits, and save a protected
+   backup of the exact reviewed file and its metadata. Atomically install the
+   proposed file with the original ownership and permissions. Check the
+   seven first rules and the full parse, then reload. Check the reload
+   results and open a fresh existing DBA connection. Keep the original
+   connection for recovery. The on-disk rule view and the reload request
+   alone do not prove the rules are active.
+2. Provision a dedicated database and a restricted `NOLOGIN` app role
+   with a SCRAM verifier. Revoke default public database access and keep
+   ownership and migration authority with the DBA. Apply the already
+   qualified Django migrations with DBA access. Give the runtime role
+   CONNECT on this database, USAGE on the session schema, and SELECT,
+   INSERT, UPDATE and DELETE on `django_session`. Keep credentials in
+   the existing protected runtime environment.
+3. While the role is still `NOLOGIN`, test the loaded rules. From IPv4
+   loopback to the session database, send a deliberately incorrect
+   password and require the specific password-authentication failure
+   with the server detail identifying the new SCRAM line. Probe the
+   existing postgres database and a Unix socket as the same role and
+   require explicit HBA rejection for each. A generic role failure
+   or ambiguous result keeps the role at `NOLOGIN`. Enable LOGIN
+   only when these probes and the ownership and grant checks pass.
+4. Verify a fresh SCRAM connection on IPv4 loopback with the runtime
+   role's real credential and repeat the different-database and socket
+   denials. Confirm session persistence and the absence of schema or
+   migration privileges. Keep the BFF off the database until these checks
+   pass.
+
+On failure after role creation, leave the restrictive rules in place,
+disable LOGIN, and close only sessions for the dedicated role. Restore the
+protected backup only after confirming the role cannot authenticate, it has
+no active sessions, and the current HBA still matches the proposed file.
+Reload and verify fresh existing access. If the HBA drifted, retain the
+backup and inspect the changes before touching it. Preserve database
+contents if created and record the exact phase and file hashes.
+
+Source preparation only. The reviewed host preimage was not read into the
+helper and the proposed hash has not been computed on the host. No HBA or
+role/database change has been applied. The separate Keycloak qualification
+remains pending.

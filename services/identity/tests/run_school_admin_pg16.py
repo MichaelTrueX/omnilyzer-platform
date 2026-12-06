@@ -48,6 +48,9 @@ from cryptography.fernet import Fernet
 # Section: Exact upstream bytes and synthetic identities used by this test only.
 REPO = Path(__file__).resolve().parents[3]
 IDENTITY = REPO / "services/identity"
+sys.path.insert(0, str(IDENTITY))
+from ops.school_admin_dev_session_hba import SESSION_STORE_HBA, SESSION_STORE_NAME
+
 SOURCE_PINS = {
     "backend/migrations/109_sumlaude_independent_curriculum_pathways.sql":
         "a32aa87ae51fb69b2cae4764dcbac1a7d9bfff7a",
@@ -74,18 +77,6 @@ WRAPPERS = (
     "public.sumlaude_curriculum_api_publish_overlay(integer,uuid,uuid,uuid,text,text,text)",
     "public.sumlaude_curriculum_api_adopt(integer,uuid,uuid,uuid,uuid,uuid,text)",
     "public.sumlaude_curriculum_api_upgrade(integer,uuid,uuid,uuid,uuid,text)",
-)
-# Section: Exact private session-store access contract for disposable QA.
-# The real host HBA still requires owner/DBA review and separate approval.
-SESSION_STORE_NAME = "m01_school_admin_dev_identity"
-SESSION_STORE_HBA = (
-    f"local all {SESSION_STORE_NAME} reject\n"
-    f"local replication {SESSION_STORE_NAME} reject\n"
-    f"host {SESSION_STORE_NAME} {SESSION_STORE_NAME} 127.0.0.1/32 scram-sha-256\n"
-    f"host all {SESSION_STORE_NAME} 0.0.0.0/0 reject\n"
-    f"host all {SESSION_STORE_NAME} ::/0 reject\n"
-    f"host replication {SESSION_STORE_NAME} 0.0.0.0/0 reject\n"
-    f"host replication {SESSION_STORE_NAME} ::/0 reject\n"
 )
 admin = None
 settings = None
@@ -340,7 +331,6 @@ class Runtime:
             "SUMLAUDE_SCHOOL_ADMIN_DSN": self.dsn("m01_admin_operations"),
             "SUMLAUDE_SCHOOL_ADMIN_KEY_HEX": self.key.hex(),
         })
-        sys.path.insert(0, str(IDENTITY))
         import django
         django.setup()
         from django.conf import settings as configured
