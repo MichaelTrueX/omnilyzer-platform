@@ -751,10 +751,8 @@ Reload and verify fresh existing access. If the HBA drifted, retain the
 backup and inspect the changes before touching it. Preserve database
 contents if created and record the exact phase and file hashes.
 
-Source preparation only. The reviewed host preimage was not read into the
-helper and the proposed hash has not been computed on the host. No HBA or
-role/database change has been applied. The separate Keycloak qualification
-remains pending.
+The local DBA completed this procedure. See the recorded installation
+receipt below for the applied HBA hash and verification results.
 
 ### Approved DBA installer
 
@@ -792,3 +790,25 @@ for the installer hash above. The owner approved this specific DEV
 installation. Persistent host apply requires the local DBA because the
 remote terminal blocks sudo. No production, provider or BFF activation is
 part of this operation.
+
+### DEV installation verified by local DBA - 6 December 2026
+
+The owner ran the checksum-bound installer from PR #320 commit
+`70343d9da6aab51901d8e302278f67ebec174b05` on `truexdevelopment`.
+The final receipt was:
+
+```text
+original_sha256=8ee6384e374a4785a2c75f8fa28506bb24e2f9d98e5238ebf70a756e42f163b0
+installed_sha256=d624027a2a73b7c6e2a7eeed68d5a2b8122473cbfc126ab01c83f923a010d91a
+M01_DEV_SESSION_DB_INSTALL_PASS
+```
+
+This closes the session database installation prerequisite. The installer
+proved the loaded SCRAM rule, explicit cross-database and Unix-socket
+denials, restricted session table access, and successful session DML
+with no remaining verification rows. The protected credentials are staged
+in `identity-session-db.env.pending`. The follow-up host readback showed
+PostgreSQL 16/main online on port 5432 and
+`sumlaude-school-admin-dev.service` not installed/inactive. The installer
+is consumed and must not be reapplied. The separate Keycloak and private
+BFF acceptance steps remain pending.
