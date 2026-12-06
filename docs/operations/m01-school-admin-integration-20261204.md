@@ -993,3 +993,51 @@ processes 3518340 (IPv4) and 3518524 (IPv6).
 This closes the private HTTPS route milestone. The pilot client and
 test-user activation, signed login, S03 Phase B and BFF acceptance
 remain pending.
+
+### Signed pilot login verifier and actual disabled-client evidence | 6 December 2026
+
+The exact BFF OIDC source at application commit
+`830f0d5abbf253b604fe404d086ba9ef2fad3c45` validated the real pilot's
+HTTPS discovery and its pinned public signing keys on
+`truexdevelopment`. A normal credential-free Authorization Code
+request with PKCE S256 returned HTTP 400, “Client disabled”, without a
+redirect. This establishes the current blocker before credential
+submission (process 2749158, exit 0).
+
+[The dedicated signed login verifier](../../services/identity/ops/school_admin_dev_signed_login.py)
+has SHA-256
+`314b30391a90fc7f6f5e086015a668887e9bae2974a36f7855c6a0e1228a1810`.
+It uses the staged BFF environment under the local nonroot operator with
+Python `-I -B` and a clean environment. Its input is a mode-0600 JSON
+file in operator mode-0700 custody. Input contains only the pilot's
+confidential client secret and the three synthetic accounts' existing
+provider UUIDs and unique test passwords. The usernames and endpoints
+are fixed in source. The verifier performs each normal browser-form
+exchange with a separate cookie jar and the exact existing callback.
+It checks callback state, uses the existing product verifier for the
+signed issuer, audience, subject, expiry and nonce, pins all refreshed
+and cached signing keys, and asks Keycloak to revoke each test refresh
+token. It writes all three full subjects only to a new local mode-0600
+receipt and returns its digest. The receipt contains no credentials and
+does not establish adult declaration, school membership or S03 scope.
+
+Synthetic fixtures verified the login action and callback checks,
+wrong-subject rejection, cleanup, and protected receipt. Real public
+OIDC verification also proved rejection of a synthetic change in a
+forced JWKS refresh. Bounded independent source review passed. The
+provider still rejects the disabled client before any credential
+submission. No actual signed user login or protected subject receipt
+has yet been produced.
+
+The next approval is specifically for the existing
+`sumlaude-school-admin-dev` client and the three imported
+`author`, `reviewer` and `unbound` synthetic users in
+`omnilyzer-school-admin-dev`. The local Keycloak administrator must
+reconcile the exact disabled objects and their absence of management or
+application roles, give them fresh DEV-only credentials in protected
+custody, activate only these four objects, and run the verifier against
+their actual provider IDs. The master/admin surface remains local and
+the legacy realm and S03 authorization stay outside this operation.
+On unsuccessful verification, disable the four objects before treating
+the operation as complete. The earlier held Admin API apply is not part
+of this procedure.
