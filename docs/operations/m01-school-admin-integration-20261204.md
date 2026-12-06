@@ -1076,3 +1076,39 @@ does not assert adult declaration or school authorization. S03 must
 still bind controlled declaration and scoped admission evidence to
 author/reviewer and preserve the negative account without a binding.
 The actual BFF/S03 browser acceptance remains a later operation.
+
+### S03 Phase B handover preflight | 6 December 2026
+
+S03 PR #389 HEAD
+`a1a7258a736976336638ab3af033058c93127e2d` supplied the exact
+Phase A guard `b95580210a09e10603559ea54366a263b10daf2b76d91cb19f3a49fef11fee09`.
+On `truexdevelopment`, the existing isolated
+`sumlaude-s03-dev-admin-pg16` container matched the approved image,
+volume, isolated network and unpublished ports. The existing
+`state_sql("provisioned")` ran in a read-only transaction on the actual
+PostgreSQL 16.15 target. It returned
+`S03_PHASE_A_EMPTY_DATA_AND_RESTRICTED_ROLE_PASS` (process 2772946,
+exit 0), including the empty 60-table baseline apart from the one
+Phase A key, and the restricted login/capability ACLs. Phase A and the
+DB migrations were not replayed.
+
+The protected proposal is
+`/home/trusthansen/.local/share/m01-pilot-signed-6e063ed/s03-phase-b-scope.json`
+with SHA-256
+`7e96c9537b0471a0b191461010b943ac96f150051e61ddfe3b4bb1623bff28dd`.
+It pins the actual three-subject signed receipt, installed S03 target,
+and fixed QA school/programme IDs from the existing S03 fixture. The
+proposal gives the two synthetic author/reviewer profiles a single
+test-school scope for up to 24 hours from admission. The third signed
+subject remains unbound. This proposed increment is scoped to testing
+school access and the negative account. There is no learner enrollment,
+curriculum publication, DB migration or native runtime change.
+
+The scope file contains hashes, public scope values and the protected
+receipt reference. Full opaque subjects stay in the existing 0600
+receipt. The present OP decision is whether to proceed with the
+synthetic adult declaration and the two time-limited grants in the
+exact proposed scope. Record the actual scoped declaration/decision
+evidence and review the bound Phase B transaction before writing to
+the dedicated database. No declaration, admission or Phase B write
+was performed during this read-only preflight.
