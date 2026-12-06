@@ -925,3 +925,49 @@ port, and no Tailscale Serve or Funnel route. This closes local issuer
 qualification for the declarative startup path. The attempt is complete
 and must not be repeated. The private HTTPS route, actual signed pilot
 logins, S03 Phase B binding and private BFF activation remain open.
+
+### Private HTTPS virtual host prepared | 6 December 2026
+
+The node already serves DEV websites through Nginx on port 443. Use its
+existing listener and a separate exact SNI virtual host with the node's
+Tailscale certificate. The existing Tailscale daemon has no configured
+operator for this account. No Serve/Funnel route or broad delegated
+privilege is required. The new virtual host is loaded after the current
+sites to preserve the existing selection order.
+
+The candidate admits HTTP requests only on the exact Tailscale IPv4 or
+IPv6 destination, from the node or the four pinned DEV peers
+`omnilyzerdev`, `small-laptop`, `michael-ThinkPad-T480` and
+`sumlaude-laptop`, and only with the exact hostname/SNI and TLS 1.2/1.3.
+It forwards only the pilot OIDC endpoints, browser login actions and
+static assets. It reconstructs proxy headers, admits a narrow set of
+original request headers, and disables access logging. The shared
+listener can present the pilot TLS certificate before the HTTP
+destination and source checks execute.
+
+Reviewed configuration SHA-256
+`fff82d100c2d0e6656c654dbf3d996e2e3c256314fd3b666ce6ff4bc06fee0f7`.
+Reviewed local installer SHA-256
+`8621b1b88a3b56dc3c4467d2e6073b04ff5aa86f621222d41520c58e5a9d4964`.
+The installer verifies the actual host, node and peer addresses,
+automatic Tailscale netfilter mode and kernel routes through
+`tailscale0`. It pin-checks the staged configuration, obtains the
+certificate in a root-only directory and verifies the Nginx config
+before a reload. Local post-checks require real certificate validation,
+exact issuer and key fingerprint over both Tailscale address families,
+explicit HTTP denials, and preserved TLS identities for two existing
+DEV vhosts. It reverts its own site on failure and checks recovery of the
+earlier TLS state. A failed recovery preserves a protected HOLD marker.
+
+A temporary unprivileged Nginx TLS test verified actual pilot discovery
+and JWKS, separate source and destination denials, excluded realm/admin
+paths, and existing virtual host selection with a test certificate.
+A simulated upstream verified POST body and header preservation. The
+installer's publication, rollback and recovery-HOLD branches passed
+scoped fixtures. Bounded independent source review passed. The current
+host's existing TLS identities and exact routes to all eligible
+Tailscale peers were also read back. A separate peer resolved the exact
+node DNS name. Live HTTPS installation requires the local root operator.
+After it succeeds, verify the certificate, issuer and explicit path
+denials from an authorized separate Tailscale peer. No Keycloak client,
+test user or S03 authorization change is part of this operation.
