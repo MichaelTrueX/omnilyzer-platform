@@ -1195,3 +1195,29 @@ earlier declined attempts is carried forward. The declared scope,
 read-only preflight, protected custody, duration and transaction bytes
 are unchanged. Controlling-terminal test process 2799454 passed the
 exact one-word approval, explicit decline and blank-answer cases.
+
+### Actual Phase B admissions verified | 6 December 2026
+
+The local owner used the checked launcher and entered the exact one-word
+approval in the controlling SSH terminal. The read-only preflight passed
+and the actual operator returned
+`M01_PHASE_B_ADMISSIONS_VERIFIED bound=2 unbound=1`. The protected local
+completion receipt SHA-256 is
+`0b80c56e7ec12283c535eea662e6662bad29d99d7de9248d0666458b582d3bb0`.
+The operation is consumed and must not be rerun.
+
+A separate read-only PostgreSQL snapshot on the pinned isolated S03
+instance returned `M01_PHASE_B_INDEPENDENT_READONLY_PASS`
+(process 2826784, exit 0). It observed the exact DEV environment,
+two distinct active bindings at the expected link/actor IDs, two scoped
+school memberships, one matching programme, and zero admin sessions.
+Both grants respect the 24-hour cap and expire on 7 December 2026 at
+21:02 Asia/Manila (minute precision). The negative subject remains
+unbound as verified by the attended operator. The follow-up probe
+returned only aggregate counts and the expiry, with no opaque
+subjects or credentials.
+
+The private BFF unit remains absent/inactive on the host. The completed
+database admission and prior signed Keycloak login now supply the
+prerequisites for the private BFF/browser test. Its service and the
+S01 joined acceptance remain open.
