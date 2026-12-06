@@ -1112,3 +1112,39 @@ exact proposed scope. Record the actual scoped declaration/decision
 evidence and review the bound Phase B transaction before writing to
 the dedicated database. No declaration, admission or Phase B write
 was performed during this read-only preflight.
+
+### Phase B admission transaction qualified in a disposable database
+
+The [scoped transaction renderer](../../services/identity/ops/school_admin_dev_s03_phase_b_sql.py)
+was tested at SHA-256
+`6fabf1ec9b67dc6c96e5e1fec42de37894733b68cd0360b0b44a5df371d023f8`.
+It uses the reviewed S03 Phase A guard before and after acquiring the
+existing table locks, inserts only the proposed synthetic school,
+programme, two people and their two memberships/identity links, and
+checks the complete table inventory before commit. It accepts only
+distinct provider UUIDs and separate time-bounded declaration evidence.
+Links expire at most 24 hours after admission. It renders SQL and does
+not connect to the live database or supply authorization.
+
+The test restored the exact S03 post117 schema-only archive
+`1b59e4ee94cff226fd055bff6ac784a7f41ccd0179ed56260958ebe9db924a1d`
+in a disposable PostgreSQL 16.15 Unix-socket-only cluster, with a
+synthetic environment marker, synthetic subjects, and the existing
+transport's synthetic SCRAM setup. SQL116 accepted both scoped users
+via the restricted SCRAM login and denied the unbound identity and
+a request for a different programme. A wrong environment identity,
+future declaration, injected late failure, and replay were denied.
+The late failure left the exact prior Phase A state. No verification
+sessions remained. The disposable database was stopped and removed.
+
+The script sets psql ON_ERROR_STOP before starting. A wrong target also
+failed with default caller error handling and emitted no commit marker.
+Process 2780121 exited 0 with
+`M01_PHASE_B_POST117_EXACT_SCHEMA_TWO_AUTHORIZED_UNBOUND_DENIED_PASS`,
+`M01_PHASE_B_RESTRICTED_ROLE_WRONG_PROGRAMME_DENIED` and
+`M01_PHASE_B_WRONG_TARGET_FUTURE_DECLARATION_LATE_ROLLBACK_REPLAY_PASS`.
+The actual isolated S03 instance was not a test target. The pending
+local operation still requires the owner decision for the protected
+scope digest `7e96c9537b0471a0b191461010b943ac96f150051e61ddfe3b4bb1623bff28dd`,
+real synthetic declaration evidence bound to the signed principals,
+and an exact reviewed local execution path.
