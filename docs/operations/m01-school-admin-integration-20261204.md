@@ -27,12 +27,13 @@ produces the credential-free startup document
 read-only import directory. The client and three synthetic users are disabled.
 S03 school authority remains off until its separate verification and approval.
 
-The [draft Compose overlay](../../services/identity/ops/school_admin_dev_realm.compose.review.yaml)
-adds the rendered JSON as a second read-only import mount next to the
-existing realm file. The rendered file must exist beside the base Compose
-file before a reviewed operator uses the overlay. A missing source file
-is a configuration error. Validate the combined Compose configuration
-against the existing provider definition before authorizing a startup.
+Use the existing provider Compose followed by the
+[baseline overlay](../../services/identity/ops/school_admin_dev_baseline.compose.review.yaml)
+to observe the existing realm without import. For the second phase,
+append the [pilot import overlay](../../services/identity/ops/school_admin_dev_realm.compose.review.yaml)
+as the last file. It adds only the disabled pilot realm mount. Do not
+use the import overlay directly with the base Compose. See the local
+qualification plan below for validated scope and receipt checks.
 
 A disposable Keycloak 26.7.2 and PostgreSQL 16.15 test imported the separate
 realm and verified signed logins in both realms. It also verified that the
@@ -848,3 +849,50 @@ the verified synthetic subject handover required by
 [S03 PR #389](https://github.com/MichaelTrueX/SHSLearningStudio/pull/389#issuecomment-7408066989).
 The provider execution restriction and activation marker requirements
 remain in force.
+
+### Reduced local qualification plan | 6 December 2026
+
+The existing private provider has no containers, no listener on port
+18080, and no Serve or Funnel route. The existing local PostgreSQL volume
+is present, both cached image IDs match the repository pins, and the base
+Compose SHA-256 still matches the completed cold checkpoint plan. The
+owner returned checkpoint plan
+`6c25b0508b816d28b42a5b817490a218ee3f2c45bf3c3114710215de9f20294b`
+and verified archive SHA-256
+`3fe98681bf322dad2a12fba7000ff4b0849bb4206105b9efa06fb38137ef3827`.
+
+The credential-free import file is now staged beside the existing Compose
+file as `omnilyzer-school-admin-dev-realm.json`, mode 0400, SHA-256
+`7340053f98cf7b228372ae4ccd9573aa988adfc71315144b54fde1ee3ea7f1f7`.
+The renderer output was checked for the one disabled confidential client,
+PKCE S256, the exact private callback, three disabled synthetic users,
+and the absence of credentials. The original Compose and volume remain
+unchanged.
+
+1. After authorization for the exact local startup, use the original
+   Compose and the baseline overlay only. The two rendered models keep
+   the exact existing database volume, cached images and network. In
+   baseline mode Keycloak starts without import or bootstrap admin
+   settings. Both services use restart=no during qualification. Keycloak
+   binds only 127.0.0.1:18080 and PostgreSQL has no exposed host port.
+   Keep Serve and Funnel empty. With the read-only issuer check's
+   `baseline` command, save the original issuer and public key digest
+   in trusted local custody. Stop on a preexisting pilot realm.
+2. Stop the baseline cleanly and use the same files plus the import
+   overlay. The only import mount is the staged, read-only pilot file.
+   Use the checker's `verify --baseline <receipt>` mode to require
+   both exact OIDC issuer documents and the unchanged original JWKS
+   fingerprint. The checker uses the intended proxy headers over
+   loopback. It does not establish TLS or validate signed user login.
+3. Keep the pilot client and synthetic users disabled and leave S03
+   authorization untouched. Confirm the private HTTPS route separately
+   before signed pilot logins and the protected S03 subject handover.
+
+Docker Compose 5.5.0 rendered both models from the actual base with
+credential resolution disabled. The model comparison checked exact
+allowed differences and the same PostgreSQL volume, private network
+and loopback bind. Synthetic verifier checks rejected an existing
+pilot, changed original signing keys, wrong revocation endpoint and
+malformed S256 metadata. Bounded independent source review passed.
+No actual provider process or network exposure was started. This path
+does not invoke the held Admin API operator.
