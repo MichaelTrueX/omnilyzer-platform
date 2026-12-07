@@ -35,6 +35,7 @@ ROOT = BASE / "releases" / RELEASE
 CONF = Path("/etc/sumlaude-school-admin-dev")
 STATE = Path("/var/lib/sumlaude-school-admin-dev")
 ATTEMPT = STATE / "m01-bff-830f0d5"
+FAILED_BASE = BASE.with_name("sumlaude-school-admin-dev.failed-4392e7c")
 PHASE_B = STATE / "phase-b-f89b967" / "verified.json"
 PHASE_B_SHA = "0b80c56e7ec12283c535eea662e6662bad29d99d7de9248d0666458b582d3bb0"
 KEYCLOAK = Path("/home/trusthansen/.local/share/m01-pilot-signed-6e063ed")
@@ -129,16 +130,17 @@ def cmd(*args, timeout=25):
     return proc.stdout.strip()
 
 
-def read(path, uid, mode, maximum, expected=None):
+def read(path, uid, mode, maximum, expected=None, *, allow_empty=False):
     """Read exact regular-file contents without following symlinks."""
+    minimum = 0 if allow_empty else 1
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     with os.fdopen(fd, "rb") as stream:
         info = os.fstat(stream.fileno())
         require(stat.S_ISREG(info.st_mode) and info.st_uid == uid and info.st_nlink == 1
-                and stat.S_IMODE(info.st_mode) == mode and 0 < info.st_size <= maximum,
+                and stat.S_IMODE(info.st_mode) == mode and minimum <= info.st_size <= maximum,
                 "Input file custody differs")
         data = stream.read(maximum + 1)
-    require(0 < len(data) <= maximum and (expected is None or sha(data) == expected),
+    require(minimum <= len(data) <= maximum and (expected is None or sha(data) == expected),
             "Input file checksum differs")
     return data
 
@@ -187,6 +189,47 @@ ROLLBACK;
             "The two Phase B admissions must still have at least 15 minutes")
 
 
+def verify_failed_build(archive):
+    """Recognize only the original inert build that stopped before credentials."""
+    expected_dirs = ((BASE, 0o755), (BASE / "releases", 0o755), (ROOT, 0o755),
+                     (ROOT / ".venv", 0o700), (ATTEMPT, 0o700))
+    for directory, mode in expected_dirs:
+        info = directory.lstat()
+        require(stat.S_ISDIR(info.st_mode) and info.st_uid == info.st_gid == 0
+                and stat.S_IMODE(info.st_mode) == mode, "Prior build directory custody differs")
+    require({path.name for path in BASE.iterdir()} == {"releases"}
+            and {path.name for path in (BASE / "releases").iterdir()} == {RELEASE}
+            and {path.name for path in ROOT.iterdir()}
+            == {"services", "wheels", ".venv", "manifest.json", "wheel-sha256.txt"}
+            and {path.name for path in ATTEMPT.iterdir()} == {"attempt"},
+            "Prior build layout or attempt record differs")
+    require(read(ATTEMPT / "attempt", 0, 0o600, 128) == (ARCHIVE_SHA + "\n").encode(),
+            "Prior attempt belongs to a different archive")
+    with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as package:
+        contents = {ROOT: {".venv"}}
+        members = package.getmembers()
+        require(len(members) == 32 and all(member.isfile() for member in members),
+                "Unexpected prior package layout")
+        for member in members:
+            relative = Path(member.name)
+            require(not relative.is_absolute() and relative.parts and ".." not in relative.parts,
+                    "Unexpected prior archive path")
+            path = ROOT / relative
+            while path != ROOT:
+                contents.setdefault(path.parent, set()).add(path.name)
+                path = path.parent
+        for directory in sorted(contents, key=lambda path: len(path.parts)):
+            info = directory.lstat()
+            require(stat.S_ISDIR(info.st_mode) and info.st_uid == info.st_gid == 0
+                    and stat.S_IMODE(info.st_mode) == 0o755
+                    and {path.name for path in directory.iterdir()} == contents[directory],
+                    "Prior extracted package layout or custody differs")
+        for member in members:
+            with package.extractfile(member) as expected:
+                read(ROOT / member.name, 0, 0o644, member.size, sha(expected.read()),
+                     allow_empty=True)
+
+
 def preflight():
     """Verify completed prior work, current live access and absence of target paths."""
     for directory in (CONF, STATE):
@@ -194,7 +237,7 @@ def preflight():
         require(stat.S_ISDIR(info.st_mode) and info.st_uid == 0 and stat.S_IMODE(info.st_mode) == 0o700,
                 "Root directory custody differs")
     read(PHASE_B, 0, 0o600, 8192, PHASE_B_SHA)
-    for path in (BASE, ATTEMPT, UNIT_PATH, SOCKET_UNIT_PATH, SOCKET_PATH, NGINX_PATH,
+    for path in (FAILED_BASE, UNIT_PATH, SOCKET_UNIT_PATH, SOCKET_PATH, NGINX_PATH,
                  CONF / "identity.env", CONF / "oidc.env",
                  CONF / "owner-approved-go", CONF / "qa-origin.crt", CONF / "qa-origin.key"):
         require(not os.path.lexists(path), "Existing activation path requires review")
@@ -212,14 +255,23 @@ def preflight():
         listener.bind(("127.0.0.1", QA_PORT))
     active_admissions()
     archive = read(ARCHIVE, 1000, 0o400, 24 * 1024 * 1024, ARCHIVE_SHA)
+    retry = os.path.lexists(BASE) or os.path.lexists(ATTEMPT)
+    if retry:
+        parent = BASE.parent.lstat()
+        require(stat.S_ISDIR(parent.st_mode) and parent.st_uid == 0 and not parent.st_mode & 0o022,
+                "Release parent directory custody differs")
+        verify_failed_build(archive)
+        print("M01_PRIVATE_BFF_PRIOR_BUILD_FAILURE_VERIFIED", flush=True)
     print("M01_PRIVATE_BFF_PREFLIGHT_PASS", flush=True)
-    return archive
+    return archive, retry
 
 
-def confirm():
+def confirm(retry):
     """Require the local owner to confirm the exact private activation."""
     with (open("/dev/tty", "w", encoding="utf-8", buffering=1) as output,
           open("/dev/tty", "r", encoding="utf-8") as answer):
+        if retry:
+            output.write("Det afbrudte build bevares i " + str(FAILED_BASE) + ". Et nyt build forsøges én gang.\n")
         output.write("Start kun den private DEV-BFF og HTTPS-testport på localhost. "
                      "Skriv GODKEND for at fortsætte: ")
         output.flush()
@@ -243,16 +295,19 @@ def build(archive):
     require(manifest["application_git_commit"] == RELEASE
             and all(sha((ROOT / name).read_bytes()) == expected
                     for name, expected in manifest["files"].items()), "Extracted package differs")
-    python = ROOT / ".venv/bin/python"
-    cmd("/usr/bin/python3", "-I", "-m", "venv", str(ROOT / ".venv"), timeout=90)
+    venv = ROOT / ".venv"
+    python = venv / "bin/python"
+    cmd("/usr/bin/python3", "-I", "-m", "venv", str(venv), timeout=90)
     wheels = tuple(map(str, sorted((ROOT / "wheels").glob("*.whl"))))
     require(len(wheels) == 13, "Unexpected offline wheel count")
     cmd(str(python), "-I", "-m", "pip", "install", "--no-index", "--no-deps", *wheels, timeout=90)
-    for path in (ROOT / ".venv").rglob("*"):
+    for path in venv.rglob("*"):
         if not path.is_symlink():
             info = path.stat()
             path.chmod(0o755 if path.is_dir() or info.st_mode & 0o100 else 0o644)
+    venv.chmod(0o755)
     cmd("/usr/sbin/runuser", "-u", ACTOR, "--", str(python), "-I", "-m", "pip", "check")
+    print("M01_PRIVATE_BFF_SERVICE_ACCOUNT_DEPENDENCIES_PASS", flush=True)
 
 
 def local_cert():
@@ -397,10 +452,28 @@ def recover(installed, unit_started, reload_attempted):
         print("M01_PRIVATE_BFF_RECOVERY_UNVERIFIED", file=sys.stderr)
 
 
-def activate(archive):
+def sync_directory(path):
+    """Persist the once-only attempt record and the backup rename in order."""
+    fd = os.open(path, os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def activate(archive, retry):
     """Install only the scoped targets and roll them back if readiness fails."""
-    ATTEMPT.mkdir(mode=0o700)
-    publish(ATTEMPT / "attempt", (ARCHIVE_SHA + "\n").encode())
+    if retry:
+        verify_failed_build(archive)
+        require(not os.path.lexists(FAILED_BASE), "Prior BFF build was already retained")
+        publish(ATTEMPT / "build-retry", (ARCHIVE_SHA + "\n").encode())
+        sync_directory(ATTEMPT)
+        BASE.rename(FAILED_BASE)
+        FAILED_BASE.chmod(0o700)
+        sync_directory(BASE.parent)
+    else:
+        ATTEMPT.mkdir(mode=0o700)
+        publish(ATTEMPT / "attempt", (ARCHIVE_SHA + "\n").encode())
     installed = []
     unit_started = False
     reload_attempted = False
@@ -451,9 +524,9 @@ def main():
         fd = os.open(CONF, os.O_DIRECTORY | os.O_NOFOLLOW)
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            archive = preflight()
-            confirm()
-            activate(archive)
+            archive, retry = preflight()
+            confirm(retry)
+            activate(archive, retry)
         finally:
             os.close(fd)
     except Hold as error:

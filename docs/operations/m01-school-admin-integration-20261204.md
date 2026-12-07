@@ -1268,3 +1268,30 @@ fixture on truexdevelopment (process 3107820, exit 0) exercised the exact
 operator prompt with successful input, refusal, a blank line, disconnected
 stdin, an unsafe mode, a checksum mismatch and a symlink. It ran no
 privileged activation. The same SSH command launches the replacement.
+
+#### Recovery from the first stopped offline build
+
+The launcher's corrected SSH prompt accepted the owner's approval. The
+installer stopped at `runuser` before placing credentials or creating the
+service, socket or route. The root `.venv` directory was mode 0700 under
+the installer umask. The original permission loop had updated only the
+contents. The build now makes the environment directory traversable
+before checking the pinned dependencies as the service account.
+
+The revised operator SHA-256 is
+`901b4338924ee0d52aa15afd6e575aac4852ca1a8abeec825992b55abe0010f6`. It accepts the
+previous root-owned build only for the known attempt, after matching the
+complete extracted package to the pinned archive and checking for the
+absence of activated paths. After attended confirmation it records the
+one-time retry and keeps the old tree under
+`/opt/sumlaude-school-admin-dev.failed-4392e7c` with mode 0700. It builds
+from the pinned archive again. The existing rollback still applies.
+
+The live read-only check matched all 32 package files and confirmed the
+Phase B grants. The isolated exact-package test with umask 077 verified
+the corrected directory permissions, dependency check, stopped-tree
+preservation, refusal on drift and replay rejection (process 3113597).
+The updated prompt passed acceptance/refusal and source-custody tests in
+an isolated pseudoterminal (process 3114269). Independent bounded source
+review passed at the exact operator SHA-256. Actual activation and browser
+acceptance remain pending. Use the same SSH command, `~/.local/share/run-private-bff`.

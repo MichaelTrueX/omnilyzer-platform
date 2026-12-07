@@ -34,5 +34,5 @@ if not os.isatty(0):
 filename = "school_admin_dev_bff_install.py"
 sys.argv = [filename]
 exec(compile(source, filename, "exec"), {"__name__": "__main__"})
-' /home/trusthansen/.local/share/m01-bff-activate-4392e7c/school_admin_dev_bff_install.py \
-  4392e7c75ddaab05d0134fb83fd9907ad42e3e70bf19636c4d7afc7472573218
+' /home/trusthansen/.local/share/m01-bff-activate-901b433/school_admin_dev_bff_install.py \
+  901b4338924ee0d52aa15afd6e575aac4852ca1a8abeec825992b55abe0010f6
