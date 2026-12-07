@@ -1217,10 +1217,9 @@ unbound as verified by the attended operator. The follow-up probe
 returned only aggregate counts and the expiry, with no opaque
 subjects or credentials.
 
-The private BFF unit remains absent/inactive on the host. The completed
-database admission and prior signed Keycloak login now supply the
-prerequisites for the private BFF/browser test. Its service and the
-S01 joined acceptance remain open.
+The BFF service was absent at the Phase B checkpoint. The completed
+database admission and signed Keycloak login supplied the prerequisites
+for the private activation and Chromium acceptance recorded below.
 
 ### Private HTTPS BFF activation prepared | 7 December 2026
 
@@ -1293,5 +1292,36 @@ the corrected directory permissions, dependency check, stopped-tree
 preservation, refusal on drift and replay rejection (process 3113597).
 The updated prompt passed acceptance/refusal and source-custody tests in
 an isolated pseudoterminal (process 3114269). Independent bounded source
-review passed at the exact operator SHA-256. Actual activation and browser
-acceptance remain pending. Use the same SSH command, `~/.local/share/run-private-bff`.
+review passed at the exact operator SHA-256. The owner ran the same SSH
+command for the successful activation recorded below.
+
+### Live private DEV browser acceptance | 7 December 2026
+
+The owner confirmed the one-time rebuild. The actual service-account
+dependency check and private HTTPS readiness check passed. The
+installed BFF and Unix socket were both active. Nginx listened on
+`127.0.0.1:18444` for the test origin. Both units were static.
+
+A live Chromium run on truexdevelopment (process 3117952, exit 0,
+operator source at PR #320 commit
+`778f9156d7b150a0b251c1df2bdd3130c61efa34`) returned
+`M01_PRIVATE_BFF_BROWSER_PASS admitted=2 denied=1 logout=3`.
+The browser test SHA-256 was
+`00b3221524a89c1222e191f8254f62f67b972c47668314e2a5941daf6d3e1ba3`.
+It used separate browser contexts and a temporary private-CA trust
+store. Both admitted profiles signed in through the DEV Keycloak
+realm, activated school administration for QA ONLY school A/program A,
+and received HTTP 200 from the programme status endpoint. The same
+two profiles received HTTP 403 for the alternate programme. The
+unbound profile signed in successfully and received HTTP 403 on
+school-admin activation. All three logouts revoked the provider
+refresh token and returned the browser session to anonymous.
+
+The independent database readback (process 3120879, read-only
+transaction) verified two revoked school-admin sessions for the two
+expected identities, zero active scoped sessions and zero unexpected
+identities. The two admission grants remain scoped and expire at
+21:02 Asia/Manila on 7 December 2026.
+
+This is live private M01 BFF and API acceptance. S01 joined product UI
+acceptance and any production deployment are outside this receipt.
