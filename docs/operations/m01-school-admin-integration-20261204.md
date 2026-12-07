@@ -1431,3 +1431,44 @@ adoption, zero active school-admin sessions and zero learner sessions.
 S01's private login/status/denial/logout acceptance is complete for
 this build. Browser editing, independent publication, adoption and
 upgrade remain outside the current page.
+
+### S01 workflow private DEV activation prepared | 7 December 2026
+
+[S01 PR #817](https://github.com/MichaelTrueX/SHSLearningStudio/pull/817)
+commit `0a65f0df039e3896c4e5baf0bed089a820fb5baa` is staged on
+truexdevelopment. Read-only live preflight process 3232430 confirmed
+all three staged SHA-256s, owner custody, the running Nginx/BFF units,
+the exclusive loopback listener, and the current status-only page SHA.
+The exact current vhost SHA-256 is
+`f9f4bef9186a3f4408955fb2042e3f718e71911ed8383205439dc7594f2ced40`.
+
+The existing operator now provides pinned `workflow` and
+`rollback-workflow` modes. It rebuilds the two versioned static route
+sets from the protected original configuration, verifies the exact
+predecessor, and reuses the existing atomic change, reload validation
+and rollback. The authentication/proxy blocks remain byte-for-byte
+identical. If rollout fails, it restores the verified status-only
+build. The same current build is the target of attended rollback.
+The operator SHA-256 is
+`4f3c53ea219cf265e32a0d883768b31d794c28b47440d37398f8ad199216d862`. Launcher
+`services/identity/ops/run-private-school-admin-workflow.sh` SHA-256 is
+`5a1da3c893ee30c127fd234142f91ac190a92c2d3e076f545d5ae46567f84ca5`.
+
+Independent bounded source review passed. Actual disposable Nginx
+process 3233671 passed workflow install, exact static MIME/CSP and
+hash checks, rollback to the previous status page, fault recovery
+and refusal of invalid config before reload. The launcher TTY fixture
+(process 3234201, exit 0) covered refusal and both approved modes.
+No privileged live work was performed for the new build.
+
+On truexdevelopment, from the owner's existing SSH terminal,
+`~/.local/share/run-private-school-admin-workflow` runs the root
+preflight and asks for `GODKEND` to activate the single static route.
+Expect `S01_WORKFLOW_UI_HTTPS_READY`. Send the last marker on HOLD and
+verify live state before retrying. An approved manual rollback uses
+`~/.local/share/run-private-school-admin-workflow rollback` and expects
+`S01_WORKFLOW_UI_ROLLBACK_PASS`. The staged live browser harness
+(SHA-256 `1ecb12f67c1ba9686a0688bf5b097b6fe05739fd68934fa060016bcc61e9bbdb`)
+tests new controls, status, denied access and logout without writing
+curriculum state. A live create/publish/adopt/upgrade run would require
+separate authorization for its persistent synthetic history.
