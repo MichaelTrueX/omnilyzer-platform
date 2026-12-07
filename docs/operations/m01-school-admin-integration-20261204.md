@@ -1325,3 +1325,42 @@ identities. The two admission grants remain scoped and expire at
 
 This is live private M01 BFF and API acceptance. S01 joined product UI
 acceptance and any production deployment are outside this receipt.
+
+### S01 joined browser integration checkpoint | 7 December 2026
+
+The exact SHSLearningStudio S01 drafts #325
+(`d70920d56fb8dfd9aa7fc803aae14500ae1d9639`) and #243
+(`141f628bab5b5dc402293249de870a42b563c6e6`) expose learner entry
+points. Neither supplies a school administration page. The #325
+private entry only accepts the GTM-001 learner route or the approved
+private topic route. Separately, the active M01 origin responds at
+`/school-admin/` with the plain text QA landing page. The live S01
+school-admin journey therefore has no frontend candidate to exercise.
+
+S01 can integrate the first screen against the existing private
+origin with the scoped QA school/programme. Use the established
+same-origin opaque cookie. Start at `/auth/login`, read
+`/auth/session`, obtain `/auth/csrf`, then activate via
+`POST /auth/school-admin`. Re-fetch CSRF after activation rotates the
+session. The programme's `POST .../curriculum` with
+`{"action":"status"}` returns the current adoption and overlays. No
+learner gateway, new login, browser token storage or privileged
+credential access is needed for this first screen. Browser acceptance
+must also show the unbound user's denial and successful logout.
+
+For the full school workflow, a read-only database check on the
+isolated DEV instance (process 3124129, exit 0) found 0 curriculum
+editions, 0 placements, 0 adoptions and 0 enrolments for the scoped
+test programme (the edition/placement counts were global on this DEV
+instance). The school-admin route provides programme status and
+versioned actions. The S03 learner catalogue/current routes appear
+in #389 source and are not mounted at this admin-only origin.
+
+The next S01 input is a source-bound school-admin page serving the
+login/status/denial/logout flow on the private origin. S03 DBA/QA owns
+the preparation of an authorized synthetic published edition and
+placements, an adoption baseline and an eligible synthetic enrolment
+for create, independent publish, adopt and explicit upgrade. Use the
+existing #389 disposable gateway fixture as the model. The Phase B
+admissions were scoped to the two QA administrators. They do not
+authorize new curriculum or enrolment seeding on the live target.
