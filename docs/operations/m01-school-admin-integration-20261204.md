@@ -1221,3 +1221,33 @@ The private BFF unit remains absent/inactive on the host. The completed
 database admission and prior signed Keycloak login now supply the
 prerequisites for the private BFF/browser test. Its service and the
 S01 joined acceptance remain open.
+
+### Private HTTPS BFF activation prepared | 7 December 2026
+
+The operator `services/identity/ops/school_admin_dev_bff_install.py` has
+SHA-256 `4392e7c75ddaab05d0134fb83fd9907ad42e3e70bf19636c4d7afc7472573218`.
+It installs the pinned offline BFF package into the private DEV server
+only. Root creates the Unix listener before starting Gunicorn. Nginx
+routes to the protected socket via a dedicated localhost HTTPS test port.
+Existing Nginx virtual hosts keep their configuration and the test CA
+stays scoped to the browser test. The added service has no boot enablement.
+The installer retains a root-owned attempt record and release tree on
+failure. It attempts to detach the HTTPS route and stop both units before
+removing their configuration and the new credentials.
+
+An isolated test on truexdevelopment (process 3100415, exit 0) used the
+pinned offline wheel set and real Gunicorn with an inherited descriptor.
+The test verified TLS, the BFF route forwarding and callback query
+preservation, a denied path, and loss of the upstream when Gunicorn
+stopped. The installed Phase B grants were also rechecked read-only.
+Bounded independent source review passed at the exact operator SHA-256.
+
+Run `~/.local/share/run-private-bff` in the owner's SSH terminal on
+truexdevelopment and enter `GODKEND` at the local prompt. The launcher
+verifies the operator bytes before invoking them as root. The installer
+requires at least 15 minutes of remaining Phase B access. A
+`M01_PRIVATE_BFF_HTTPS_READY` receipt confirms the private HTTPS route
+and an anonymous BFF response. Live browser verification must still
+check authenticated access for both scoped profiles, denial for the
+unbound profile, and logout. The private landing route is a QA page.
+S01 product UI acceptance remains separate.
