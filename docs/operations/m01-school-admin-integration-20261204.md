@@ -1472,3 +1472,31 @@ verify live state before retrying. An approved manual rollback uses
 tests new controls, status, denied access and logout without writing
 curriculum state. A live create/publish/adopt/upgrade run would require
 separate authorization for its persistent synthetic history.
+
+### S01 workflow live private DEV read-only verification | 7 December 2026
+
+The owner returned `S01_WORKFLOW_UI_HTTPS_READY`. The installed UI is
+the exact [S01 PR #817](https://github.com/MichaelTrueX/SHSLearningStudio/pull/817)
+build at `0a65f0df039e3896c4e5baf0bed089a820fb5baa`. The Nginx listener
+remained exclusive to `127.0.0.1:18444`. The live vhost SHA-256 was
+`907f02e2c7c107d217904dbbe514fcde319849f4463be618a39cf387f89a9b6d`.
+All three HTTPS payloads matched their pinned hashes, MIME types, CSP
+and no-store headers, and direct access to the internal index returned
+404 (process 3251344, exit 0).
+
+Chromium loaded the normal private HTTPS URL without intercepting assets.
+Both admitted profiles saw `qa-v1` and the draft control, the unbound
+profile was denied, and all three profiles signed out. Process 3250929
+exited 0 with `S01_WORKFLOW_UI_LIVE_READ_ONLY_PASS status=2 denied=1 logout=3`.
+The browser harness (SHA-256
+`1ecb12f67c1ba9686a0688bf5b097b6fe05739fd68934fa060016bcc61e9bbdb`)
+allows only status requests on the curriculum API. The subsequent
+read-only SQL check (process 3251451) verified one edition, two placements,
+one test enrolment, one baseline adoption, zero overlays or pin events,
+zero active admin sessions and zero learner sessions.
+
+The live private workflow front end has read-only acceptance. Live
+create, publish, adopt and upgrade have not been exercised. Existing
+isolated browser and disposable S03 gateway evidence covers those
+actions. A live write run needs separate authorization for persistent
+synthetic history.
