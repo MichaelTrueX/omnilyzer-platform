@@ -1403,3 +1403,31 @@ manual rollback is `~/.local/share/run-private-school-admin-ui rollback`
 with the same attended confirmation and expected
 `S01_PRIVATE_UI_ROLLBACK_PASS`. The next browser check should load
 all assets from the actual server without route replacement.
+
+### S01 private DEV static route live and verified | 7 December 2026
+
+The owner returned `S01_PRIVATE_UI_HTTPS_READY` for the attended
+activation in M01 commit `7a953b8c2fb3a183482dee8aa24f0d45e90d1c9f`.
+The exact S01 frontend build is from
+[PR #817](https://github.com/MichaelTrueX/SHSLearningStudio/pull/817)
+commit `0003c8e9c89f8f77e6b81baad17fabb31ac50656`.
+The live listener remained bound only to `127.0.0.1:18444`. All three
+Nginx-served files matched the reviewed SHA-256s, expected MIME types,
+strict CSP and no-store headers. The internal index URI returned 404
+when requested directly (process 3205912, exit 0).
+
+Chromium used the normal private HTTPS address without replacing the
+HTML or assets. The real Keycloak login returned to the installed page.
+Author and reviewer each saw `qa-v1`, the unbound profile saw a school
+administration denial, and all three signed out. The check included
+desktop and 390px mobile viewports. Process 3205486 exited 0 with
+`S01_PRIVATE_UI_LIVE_BROWSER_PASS status=2 denied=1 logout=3`.
+Browser harness SHA-256
+`25e4b3ba35e37f746e6f8cedc4cb8020361c09eff4045092684274fadeae4e9d`.
+
+Read-only PostgreSQL after the browser check (process 3206118, exit 0)
+confirmed one edition, two placements, one test enrolment, one baseline
+adoption, zero active school-admin sessions and zero learner sessions.
+S01's private login/status/denial/logout acceptance is complete for
+this build. Browser editing, independent publication, adoption and
+upgrade remain outside the current page.
