@@ -1500,3 +1500,51 @@ create, publish, adopt and upgrade have not been exercised. Existing
 isolated browser and disposable S03 gateway evidence covers those
 actions. A live write run needs separate authorization for persistent
 synthetic history.
+
+### One attended live S01 QA write run prepared | 7 December 2026
+
+The scope is QA ONLY school A / program A, the `qa-v1` edition and
+the one existing synthetic enrolment. The run creates exactly one
+reorder draft as author, publishes it as the separate reviewer,
+takes it into use as author and explicitly upgrades that test
+enrolment. The existing enrolment must remain pinned to the original
+adoption until the upgrade. The unbound profile is checked before
+all writes. This test keeps its synthetic overlay, adoption and pin
+history. No real learners, other programmes, production changes or
+cleanup of immutable records are within its scope.
+
+Operator source `services/identity/ops/check_s01_workflow_live_write.cjs`
+SHA-256 `38b1aa1fc831638921695b7134514e559bd42e3060b64f8a5dc0c8c4862a3e3a`. Its owner launcher
+`services/identity/ops/run-s01-workflow-live-write.sh` SHA-256 is
+`325f0adabc4503891c6adaa984b771501f281dfd6bc648827d3af66d46e41062`.
+
+The harness pins installed vhost and served files, checks the exact
+DEV database and pristine QA data, and requires both test grants to
+remain valid for at least 15 minutes. It requires owner TTY approval
+and the exclusive S03 window. For each actor it checks the exact
+Keycloak form action and client, allows only a same-origin GET-style
+authorization callback after credential submission, and permits only
+one matching browser POST per authorized workflow step. It rechecks
+the pristine data with both admin sessions open before consuming
+the single durable private attempt marker. Separate read-only SQL
+checks verify the persisted draft, independent reviewer, adoption,
+old enrolment pin, upgrade event and final zero active sessions.
+HOLD does not retry or remove committed QA history. Session cleanup
+is attempted independently on failures.
+
+Independent bounded source review passed for the exact harness.
+The isolated route-policy assertions and the real browser login,
+denial, logout and two-session pre-write check all passed
+(process 3266871, exit 0); no mutating request slot was opened in
+that check. The exact staged launcher passed the live read-only
+preflight and a real TTY refusal test (process 3267449, exit 0).
+Refusal created no attempt marker and committed no fixture change.
+
+In the owner SSH session on truexdevelopment, run
+`~/.local/share/run-s01-workflow-live-write` during the exclusive
+S03 window. It runs its preflight and prompts for `GODKEND` for this
+one scoped run and retention of its synthetic history. On success the
+last marker is `S01_WORKFLOW_LIVE_WRITE_PASS`. On HOLD send the last
+marker and leave the attempt untouched for read-only reconciliation.
+`--preflight` is available before a run and does not create the
+marker. Live write acceptance is still pending at this checkpoint.
