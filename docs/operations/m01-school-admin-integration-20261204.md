@@ -1364,3 +1364,42 @@ for create, independent publish, adopt and explicit upgrade. Use the
 existing #389 disposable gateway fixture as the model. The Phase B
 admissions were scoped to the two QA administrators. They do not
 authorize new curriculum or enrolment seeding on the live target.
+
+### S01 static DEV activation prepared | 7 December 2026
+
+[S01 draft PR #817](https://github.com/MichaelTrueX/SHSLearningStudio/pull/817)
+commit `0003c8e9c89f8f77e6b81baad17fabb31ac50656` supplied the
+three checksum-pinned static files. Chromium had already exercised
+the compiled UI with the real private M01/S03 backend. The
+truexdevelopment read-only checkpoint confirmed all staged file hashes,
+the exact QA placeholder vhost preimage and its exclusive
+`127.0.0.1:18444` listener (process 3185665).
+
+The root operator `services/identity/ops/school_admin_dev_ui_install.py`
+(SHA-256 `80b127becdb3038637a569b81246a15d360b6ab6e81e27586731fa058913130d`)
+installs only exact static locations in the existing private vhost.
+It publishes the root-owned build, keeps a protected copy of the exact
+prior configuration, uses an internal index rewrite, and checks the
+three HTTPS payload hashes and their CSP/cache headers plus anonymous
+BFF readiness. It restores the prior config on failure, even if the
+frontend asset or BFF is unhealthy. Nginx is validated before reload.
+Its launcher `services/identity/ops/run-private-school-admin-ui.sh` is
+SHA-256 `7f9dff43e2e85d840690b2836f6a1ae00b80940ec37fe870283701fd907722d7`.
+
+The actual disposable Nginx test (process 3187910, exit 0) checked
+the exact static routes, MIME, CSP, anonymous BFF reachability, internal
+index denial, manual rollback, failure-triggered rollback and invalid
+configuration refusal before reload. The terminal fixture (3188524,
+exit 0) checked approved apply/rollback and refusal without privilege.
+Independent bounded source review passed. No privileged live write
+has run for this release.
+
+From the owner SSH terminal on truexdevelopment, run
+`~/.local/share/run-private-school-admin-ui`. After
+`S01_PRIVATE_UI_PREFLIGHT_PASS`, enter `GODKEND` to approve only
+the private static-route activation. Expect `S01_PRIVATE_UI_HTTPS_READY`.
+On HOLD, read back the route before retrying. The corresponding
+manual rollback is `~/.local/share/run-private-school-admin-ui rollback`
+with the same attended confirmation and expected
+`S01_PRIVATE_UI_ROLLBACK_PASS`. The next browser check should load
+all assets from the actual server without route replacement.
