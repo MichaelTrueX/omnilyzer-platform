@@ -1,0 +1,14 @@
+# File: services/identity/ops/school_admin_dev_baseline.compose.review.yaml
+# Purpose: Prepare a startup that observes the existing private realm before import.
+# Related: keycloak_private_dev.py, school_admin_dev_realm.compose.review.yaml,
+# school_admin_dev_issuer_check.py, M01 school-admin operations guide.
+services:
+  keycloak-db:
+    restart: "no"
+  keycloak:
+    restart: "no"
+    command: ["start"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: !reset null
+      KC_BOOTSTRAP_ADMIN_PASSWORD: !reset null
+    volumes: !reset []

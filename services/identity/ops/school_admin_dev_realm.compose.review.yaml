@@ -1,0 +1,15 @@
+# File: services/identity/ops/school_admin_dev_realm.compose.review.yaml
+# Purpose: Add only the disabled school admin realm after baseline verification.
+# Related: school_admin_dev_baseline.compose.review.yaml, render_school_admin_dev_realm.py,
+# school_admin_dev_issuer_check.py, M01 school-admin operations guide.
+# Merge in this order: existing provider, baseline overlay, this import overlay.
+services:
+  keycloak:
+    command: ["start", "--import-realm"]
+    volumes:
+      - type: bind
+        source: ./omnilyzer-school-admin-dev-realm.json
+        target: /opt/keycloak/data/import/omnilyzer-school-admin-dev-realm.json
+        read_only: true
+        bind:
+          create_host_path: false
