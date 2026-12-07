@@ -1251,3 +1251,20 @@ and an anonymous BFF response. Live browser verification must still
 check authenticated access for both scoped profiles, denial for the
 unbound profile, and logout. The private landing route is a QA page.
 S01 product UI acceptance remains separate.
+
+#### SSH approval launcher correction
+
+The first attended BFF run passed preflight and returned HOLD at the
+approval prompt after the owner entered `GODKEND`. The unit and HTTPS
+listener were absent after the refusal. The replacement launcher
+`services/identity/ops/run-private-bff.sh` leaves the terminal attached
+as standard input for sudo and reads the installer through a separate
+verified regular file descriptor. The original operator SHA-256, root
+preflight and exact local approval remain in force.
+
+Launcher SHA-256 `aecad8397b921612fe6379960d7fa473e6af84b5b05be230d59a82a0c9396a25`
+passed bounded independent source review. An isolated pseudoterminal
+fixture on truexdevelopment (process 3107820, exit 0) exercised the exact
+operator prompt with successful input, refusal, a blank line, disconnected
+stdin, an unsafe mode, a checksum mismatch and a symlink. It ran no
+privileged activation. The same SSH command launches the replacement.
