@@ -17,9 +17,11 @@ import json
 import os
 import subprocess
 
-from .analytics_direct_release import DevAcceptance, DirectReleaseHold, ReleaseApproval
+from .analytics_direct_release import (
+    DEV_RECEIPT_FIELDS, DEV_RECEIPT_KIND, DevAcceptance, DirectReleaseHold, ReleaseApproval,
+)
 from .analytics_signed_release_consumer import AnalyticsSignedEvidenceReview
-from .policy import APPROVED_OCI_HOST
+from .policy import APPROVED_OCI_HOST, validate_sha256
 from .promotion import ANALYTICS_REPOSITORY
 
 
@@ -134,7 +136,7 @@ class SignedAnalyticsAdmission:
             raise DirectReleaseHold("the original Task013 manifest differs from approval")
         rollback_manifest = signed.pop("rollback_manifest_sha256")
         approval = ReleaseApproval(approval_id=approval_id, **signed)
-        dev = self._verify_dev_receipt(approval.stage)
+        dev = self._verify_dev_receipt(approval.stage, reviewed)
         rollback = self._review_rollback()
         expected_previous = f"{APPROVED_OCI_HOST}/{ANALYTICS_REPOSITORY}@{approval.previous_digest}"
         if (
@@ -146,19 +148,31 @@ class SignedAnalyticsAdmission:
             raise DirectReleaseHold("rollback image lacks the approved Task013 evidence")
         return reviewed, approval, dev
 
-    def _verify_dev_receipt(self, stage: str) -> DevAcceptance | None:
-        """Require signed real DEV functional evidence for PROD and no surrogate."""
+    def _verify_dev_receipt(
+        self, stage: str, reviewed: AnalyticsSignedEvidenceReview,
+    ) -> DevAcceptance | None:
+        """Require the signed DEV receipt for the identical original Task013 release."""
         if stage == "dev" and not (self._dev_receipt or self._dev_signature):
             return None
         if stage != "prod":
             raise DirectReleaseHold("unexpected release stage or DEV acceptance evidence")
-        data = _closed_record(self._dev_receipt, {"kind", "source_commit", "digest"})
-        if data["kind"] != "analytics-dev-functional-acceptance-v1":
+        data = _closed_record(self._dev_receipt, set(DEV_RECEIPT_FIELDS))
+        if data["kind"] != DEV_RECEIPT_KIND:
             raise DirectReleaseHold("wrong DEV acceptance type")
         _verify_signature(
             self._dev_receipt, self._dev_signature, self._dev_signers,
             namespace=DEV_NAMESPACE, identity=DEV,
         )
+        validate_sha256(data["dev_approval_id"], "DEV approval")
+        if (
+            data["source_commit"] != reviewed.source.source_commit
+            or data["digest"] != reviewed.source.oci_manifest_digest
+            or data["release_version"] != reviewed.release_version
+            or type(data["release_run_id"]) is not int
+            or data["release_run_id"] != reviewed.release_run_id
+            or data["task013_manifest_sha256"] != reviewed.manifest_sha256
+        ):
+            raise DirectReleaseHold("signed DEV receipt differs from original Task013 release")
         return DevAcceptance(
             data["source_commit"], data["digest"], hashlib.sha256(self._dev_receipt).hexdigest(),
         )

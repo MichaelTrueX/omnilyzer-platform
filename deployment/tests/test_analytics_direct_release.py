@@ -11,6 +11,7 @@ import fcntl
 import hashlib
 import json
 import os
+import sqlite3
 import stat
 import subprocess
 from pathlib import Path
@@ -29,7 +30,7 @@ from deployment.analytics_direct_compose import (
     AnalyticsProdCompose, AnalyticsDevPilotCompose, DOCKER, IMAGE_PREFIX, PROJECT, SERVICE,
 )
 from deployment.analytics_direct_release import (
-    DevAcceptance, DirectReleaseHold, ReleaseApproval, release_analytics,
+    DEV_RECEIPT_KIND, DevAcceptance, DirectReleaseHold, ReleaseApproval, release_analytics,
 )
 from deployment.analytics_signed_release_consumer import AnalyticsSignedEvidenceReview
 from deployment.analytics_signed_source_pin import AnalyticsSourceReviewReceipt
@@ -224,10 +225,15 @@ class AnalyticsDirectReleaseTest(unittest.TestCase):
             signers = f'{identity} namespaces="{namespace}" '.encode() + public
             return raw, data.with_suffix(".json.sig").read_bytes(), signers
 
-        dev, dev_signature, dev_signers = sign("dev", DEV, DEV_NAMESPACE, {
-            "kind": "analytics-dev-functional-acceptance-v1",
+        receipt_record = {
+            "kind": DEV_RECEIPT_KIND,
             "source_commit": fake.claim.source_commit, "digest": fake.claim.candidate_digest,
-        })
+            "release_version": fake.evidence.release_version,
+            "release_run_id": fake.evidence.release_run_id,
+            "task013_manifest_sha256": fake.evidence.manifest_sha256,
+            "dev_approval_id": "4" * 64,
+        }
+        dev, dev_signature, dev_signers = sign("dev", DEV, DEV_NAMESPACE, receipt_record)
         request, request_signature, owner_signers = sign("owner", OWNER, APPROVAL_NAMESPACE, {
             "scope": "analytics-application-only-rollback-compatible-v1",
             "stage": "prod", "source_commit": fake.claim.source_commit,
@@ -257,7 +263,20 @@ class AnalyticsDirectReleaseTest(unittest.TestCase):
         with self.assertRaisesRegex(DirectReleaseHold, "rollback image lacks"):
             run(request, dev, fake.evidence)
         self.assertEqual(self.docker.switches, [])
-        self.assertEqual(run(request, dev).verified_digest, digest("b"))
+        # A valid signature does not make a different Task013 build acceptable.
+        wrong_dev, wrong_sig, wrong_signers = sign("dev-other", DEV, DEV_NAMESPACE, {
+            **receipt_record, "release_run_id": fake.evidence.release_run_id + 1,
+        })
+        mismatch = SignedAnalyticsAdmission(
+            lambda: fake.evidence, review_rollback=lambda: prior,
+            approval=request, approval_signature=request_signature, target_signers=owner_signers,
+            dev_receipt=wrong_dev, dev_signature=wrong_sig, dev_signers=wrong_signers,
+        )
+        with self.assertRaisesRegex(DirectReleaseHold, "differs from original Task013"):
+            mismatch.verify(hashlib.sha256(request).hexdigest())
+        result = run(request, dev)
+        self.assertEqual(result.verified_digest, digest("b"))
+        self.assertIsNone(result.unsigned_dev_receipt)
 
 
         dev_go, dev_go_signature, dev_policy_signers = sign(
@@ -394,6 +413,54 @@ class AnalyticsDirectDevPilotTest(unittest.TestCase):
         result = self.release(digest("b"), digest("a"), 1)
         self.assertEqual((result.outcome, result.verified_digest), ("rolled_back", digest("a")))
         self.assertEqual(self.switches, [digest("b"), digest("a")])
+
+    def test_dev_receipt_is_durable_exact_and_not_reissued_on_replay(self):
+        """A successful DEV update produces one inert receipt in the same journal commit."""
+        first = self.release(digest("b"), digest("a"), 1)
+        self.assertIsInstance(first.unsigned_dev_receipt, bytes)
+        self.assertEqual(json.loads(first.unsigned_dev_receipt), {
+            "kind": DEV_RECEIPT_KIND, "source_commit": "1" * 40, "digest": digest("b"),
+            "release_version": "1.0.1", "release_run_id": 1,
+            "task013_manifest_sha256": "f" * 64, "dev_approval_id": "1" * 64,
+        })
+        with sqlite3.connect(self.state / "releases.sqlite") as journal:
+            row = journal.execute(
+                "SELECT releases.outcome, dev_receipts.receipt FROM releases "
+                "JOIN dev_receipts USING (approval) WHERE approval = ?", ("1" * 64,),
+            ).fetchone()
+            self.assertEqual(row, ("deployed", first.unsigned_dev_receipt))
+        self.release(digest("c"), digest("b"), 2)
+        replay = self.release(digest("b"), digest("a"), 1)
+        self.assertTrue(replay.replayed)
+        self.assertIsNone(replay.unsigned_dev_receipt)
+        self.assertEqual(self.switches, [digest("b"), digest("c")])
+
+    def test_rollback_cannot_publish_dev_receipt(self):
+        """A failed candidate does not become evidence for PROD."""
+        self.runtime._functional_probe = lambda cid: self.current != IMAGE_PREFIX + digest("b")
+        result = self.release(digest("b"), digest("a"), 1)
+        self.assertIsNone(result.unsigned_dev_receipt)
+        with sqlite3.connect(self.state / "releases.sqlite") as journal:
+            self.assertEqual(journal.execute("SELECT count(*) FROM dev_receipts").fetchone(), (0,))
+
+    def test_dev_receipt_commit_failure_leaves_attempt_in_progress(self):
+        """An injected completion failure cannot publish evidence or rerun a deployment."""
+        self.release(digest("b"), digest("a"), 1)
+        with sqlite3.connect(self.state / "releases.sqlite") as journal:
+            journal.execute(
+                "CREATE TRIGGER fixture_fail BEFORE INSERT ON dev_receipts "
+                "BEGIN SELECT RAISE(ABORT, 'fixture'); END"
+            )
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.release(digest("c"), digest("b"), 2)
+        with sqlite3.connect(self.state / "releases.sqlite") as journal:
+            self.assertEqual(journal.execute(
+                "SELECT outcome FROM releases WHERE approval = ?", ("2" * 64,),
+            ).fetchone(), ("in_progress",))
+            self.assertEqual(journal.execute("SELECT count(*) FROM dev_receipts").fetchone(), (1,))
+        with self.assertRaisesRegex(DirectReleaseHold, "requires reconciliation"):
+            self.release(digest("c"), digest("b"), 2)
+        self.assertEqual(self.switches, [digest("b"), digest("c")])
 
     def test_dev_does_not_accept_prod_or_disabled_requests(self):
         """Cross-stage and disabled requests never reach the fake Docker transport."""

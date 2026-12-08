@@ -196,3 +196,23 @@ host guards, signatures and target profiles. No live caller is installed.
 Provisioning the synthetic database, baseline, private secrets, functional
 probe and DEV policy remains subject to the independently reviewed pilot
 installation. PROD's existing inactive-slot gate is unchanged.
+
+### Durable unsigned DEV acceptance
+
+The ordinary transaction now records a canonical v2 DEV acceptance payload
+in the same SQLite commit as the successful functional outcome. The payload
+binds the exact source, OCI digest, Task013 version, originating run and
+signed manifest hash, and the consumed DEV approval ID. It is returned only
+after durable completion. Rollback, PROD execution, incomplete transactions
+and historical replay produce no new payload. The signed PROD consumer
+checks the exact Task013 identity as well as the existing DEV signature
+and owner target approval. The first-pilot baseline is not created by this
+ordinary-update path.
+
+This is unsigned local evidence, not a signature, deployment authorization
+or an installed receipt signer. The independently reviewed protected DEV
+receipt publisher must still authenticate the journal, actual functional
+probe and installed authority before signing. No private key is accessed
+or created here. The new journal binding deliberately denies incompatible
+historical bindings rather than silently migrating them; the direct pilot
+is not installed and no existing Task014 replay journal is changed.

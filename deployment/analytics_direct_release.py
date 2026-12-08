@@ -29,6 +29,11 @@ from .promotion import ANALYTICS_REPOSITORY
 
 
 MAX_APPROVAL_SECONDS = 15 * 60
+DEV_RECEIPT_KIND = "analytics-dev-functional-acceptance-v2"
+DEV_RECEIPT_FIELDS = frozenset({
+    "kind", "source_commit", "digest", "release_version",
+    "release_run_id", "task013_manifest_sha256", "dev_approval_id",
+})
 
 
 class DirectReleaseHold(RuntimeError):
@@ -88,11 +93,12 @@ class Runtime(Protocol):
 
 @dataclass(frozen=True, slots=True)
 class ReleaseResult:
-    """Return the outcome and digest verified when the operation completed."""
+    """Return a durable outcome; any DEV receipt is unsigned, inert evidence."""
 
     outcome: str
     verified_digest: str
     replayed: bool = False
+    unsigned_dev_receipt: bytes | None = None
 
 
 def validate_admission(
@@ -104,6 +110,13 @@ def validate_admission(
         raise DirectReleaseHold("trusted release evidence required")
     validate_sha256(approval_id, "approval_id")
     validate_semver(evidence.release_version)
+    validate_sha256(evidence.manifest_sha256, "Task013 manifest")
+    if (
+        type(evidence.release_run_id) is not int
+        or not 0 < evidence.release_run_id <= 2**63 - 1
+        or evidence.deployment_authorized is not False
+    ):
+        raise DirectReleaseHold("original Task013 review identity required")
     validate_source_sha(approval.source_commit)
     validate_digest(approval.candidate_digest)
     validate_digest(approval.previous_digest)
@@ -114,6 +127,8 @@ def validate_admission(
         or approval.approval_id != approval_id or type(approval.expires_at) is not int
         or approval.candidate_digest == approval.previous_digest
         or type(source) is not AnalyticsSourceReviewReceipt
+        or source.release_authorized is not False
+        or source.deployment_authorized is not False
         or source.source_commit != approval.source_commit
         or source.oci_manifest_digest != approval.candidate_digest
         or evidence.image != image
@@ -164,6 +179,32 @@ def _require_current_approval(approval: ReleaseApproval) -> None:
         raise DirectReleaseHold("target approval expiry exceeds fifteen minutes")
 
 
+# Section: Canonical unsigned DEV acceptance and durable publication.
+def _unsigned_dev_receipt(
+    evidence: AnalyticsSignedEvidenceReview, approval: ReleaseApproval, result: ReleaseResult,
+) -> bytes | None:
+    """Project only a fresh, successful DEV transaction into its exact receipt.
+
+    Called under the release lock after functional acceptance, before the
+    atomic journal completion. This supplies no signature or release grant.
+    """
+    if (
+        approval.stage != "dev" or result.outcome != "deployed"
+        or result.replayed or result.verified_digest != approval.candidate_digest
+    ):
+        return None
+    record = {
+        "kind": DEV_RECEIPT_KIND,
+        "source_commit": approval.source_commit,
+        "digest": approval.candidate_digest,
+        "release_version": evidence.release_version,
+        "release_run_id": evidence.release_run_id,
+        "task013_manifest_sha256": evidence.manifest_sha256,
+        "dev_approval_id": approval.approval_id,
+    }
+    return (json.dumps(record, sort_keys=True, separators=(",", ":")) + "\n").encode()
+
+
 def _release_locked(
     stage: str, approval_id: str, state: Path, state_fd: int,
     admission: Admission, runtime: Runtime,
@@ -172,13 +213,23 @@ def _release_locked(
     validate_sha256(approval_id, "approval_id")
     evidence, approval, dev = admission.verify(approval_id)
     validate_admission(approval_id, stage, evidence, approval, dev)
-    identity = json.dumps(asdict(approval), sort_keys=True, separators=(",", ":"))
+    identity = json.dumps({
+        "approval": asdict(approval),
+        "release_version": evidence.release_version,
+        "release_run_id": evidence.release_run_id,
+        "task013_manifest_sha256": evidence.manifest_sha256,
+    }, sort_keys=True, separators=(",", ":"))
     with closing(sqlite3.connect(state / "releases.sqlite")) as journal:
         journal.execute("PRAGMA synchronous=FULL")
         journal.execute(
             "CREATE TABLE IF NOT EXISTS releases (approval TEXT PRIMARY KEY, "
             "binding TEXT NOT NULL, outcome TEXT NOT NULL, active_digest TEXT NOT NULL)"
         )
+        if stage == "dev":
+            journal.execute(
+                "CREATE TABLE IF NOT EXISTS dev_receipts ("
+                "approval TEXT PRIMARY KEY, receipt BLOB NOT NULL)"
+            )
         if journal.execute("SELECT 1 FROM releases WHERE outcome = 'in_progress'").fetchone():
             raise DirectReleaseHold("an interrupted release requires reconciliation")
         existing = journal.execute(
@@ -187,6 +238,12 @@ def _release_locked(
         if existing is not None:
             if existing[0] != identity:
                 raise DirectReleaseHold("saved approval binding differs")
+            if existing[1:] not in (
+                ("deployed", approval.candidate_digest),
+                ("rolled_back", approval.previous_digest),
+            ):
+                raise DirectReleaseHold("saved release outcome differs")
+            # A replay is historical. It never publishes a new DEV receipt.
             return ReleaseResult(existing[1], existing[2], replayed=True)
         _require_current_approval(approval)
         runtime.verify_images(approval.candidate_digest, approval.previous_digest)
@@ -200,12 +257,20 @@ def _release_locked(
             )
         os.fsync(state_fd)
         result = _activate(runtime, approval)
+        receipt = _unsigned_dev_receipt(evidence, approval, result)
         with journal:
-            journal.execute(
-                "UPDATE releases SET outcome = ?, active_digest = ? WHERE approval = ?",
+            if receipt is not None:
+                journal.execute("INSERT INTO dev_receipts VALUES (?, ?)", (approval_id, receipt))
+            changed = journal.execute(
+                "UPDATE releases SET outcome = ?, active_digest = ? "
+                "WHERE approval = ? AND outcome = 'in_progress'",
                 (result.outcome, result.verified_digest, approval_id),
             )
-        return result
+            if changed.rowcount != 1:
+                raise DirectReleaseHold("release completion lost its journal binding")
+        # SQLite commits both outcome and receipt or neither. No bytes escape
+        # the transaction before that durable completion succeeds.
+        return ReleaseResult(result.outcome, result.verified_digest, unsigned_dev_receipt=receipt)
 
 
 def _activate(runtime: Runtime, approval: ReleaseApproval) -> ReleaseResult:
