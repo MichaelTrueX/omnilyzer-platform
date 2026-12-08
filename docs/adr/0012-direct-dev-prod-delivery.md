@@ -92,3 +92,146 @@ owner-approved PROD release adapter must bind real signed evidence, trusted
 DEV receipts, runtime credentials, readiness and rollback to the new
 preflight before activation. No current PROD deployment is authorized.
 Application rollback remains the retained signed digest and compatible data.
+
+## Analytics direct release pilot
+
+The proposed Analytics operator separates an ordinary application release
+from deployment-platform setup and repair. [The direct transaction](../../deployment/analytics_direct_release.py)
+serializes one digest switch per host. [Target admission](../../deployment/analytics_direct_admission.py)
+uses the original Task013 verification through the installed reviewer,
+a separate signed application-only target approval, and signed DEV functional
+evidence for the identical PROD artifact. The approval binds the current
+rollback digest and its original Task013 evidence. It expires within fifteen
+minutes. The installed reviewer must also attest that the rollback release
+was previously accepted on that host. The protected DEV policy can approve
+a DEV target automatically. The owner has one explicit PROD decision.
+
+The disabled [PROD Compose adapter](../../deployment/analytics_direct_compose.py)
+uses the existing isolated, rootless Analytics profile and two locally
+available digest-pinned images. It changes one application service. The
+authenticated functional probe and existing stage gates belong to the
+reviewed host installation. The transaction writes one durable outcome
+per approval. It returns the recorded outcome on replay and blocks all
+new releases when a previous mutation has an uncertain result. An unhealthy
+candidate triggers rollback only after a completed switch and verified
+candidate identity under the application-only, rollback-compatible approval.
+
+This increment is source and disposable test evidence. The existing
+production configuration stays disabled. Live adoption requires the
+existing protected Task013 trust roots and registry access, a reviewed DEV
+runtime and signed functional receipt producer, a trusted PROD approval
+and probe, and separate operator installation and cutover authorization.
+The source-only single-slot adapter does not satisfy the existing PROD
+inactive-slot acceptance gate. Resolve the switch design and capacity for
+that gate before approving live promotion. Preserve the existing release
+path during that decision and any in-flight release.
+
+The disposable Compose lab exercises two real container replacements,
+a functional failure with verified rollback, and replay against four
+synthetic OCI images. It binds the HTTP probe to the exact running container
+and uses a unique Compose project, a loopback fixture registry and no public
+app port. Run on a dedicated Docker test host with a static amd64 BusyBox.
+
+```sh
+OMNILYZER_DIRECT_COMPOSE_LAB=1 python3 -B -m unittest \
+  deployment.tests.test_analytics_direct_compose_lab
+```
+
+Pilot acceptance on authorized hosts requires two ordinary versions through
+the same operator, one failed DEV functional probe with verified rollback,
+and rejection of duplicate or ambiguous operations. Record elapsed time,
+active work, tokens and failure cause for comparison with prior routine
+releases.
+
+### Private DEV host pilot
+
+[The dedicated Compose profile](../../deployment/runtime/dev/analytics.compose.direct-pilot.yaml)
+inherits the reviewed Analytics service hardening and selects its own
+project, loopback-only port 3147, external isolated database network and
+file secret directory. It requires an isolated synthetic dataset and
+an authorized test account. The existing DEV database network, secrets,
+slot project and ingress are outside the pilot.
+
+[The read-only preflight](../../deployment/analytics_direct_pilot_preflight.py)
+compares the effective Compose configuration to the reviewed DEV service.
+Invoke `render-review DIGEST` to validate the exact planned OCI reference.
+Invoke `host-review` on omnilyzerdev to observe pilot path metadata, socket
+metadata and loopback availability. These checks leave the decision HOLD.
+They provide no registry, release-signature, secret or database authority.
+
+First live candidate is the existing signed Analytics 0.16.1 from
+[Task013 run 44025756074](https://github.com/MichaelTrueX/omnilyzer-platform/actions/runs/44025756074).
+The earlier owner source approval and the original signed artifact remain
+evidence inputs. A host-side pilot still needs a trusted, read-only handoff
+of the Task013 evidence and OCI artifact, a reviewed separate synthetic
+database and secret custody, an installed DEV admission authority, and
+specific permission to install and start that pilot. Functional acceptance
+must use the existing Workspace and report journey with the test account.
+
+[The release-pinned handoff check](../../deployment/analytics_direct_pilot_evidence.py)
+accepts the exact OCI manifest bytes and the original Task013 evidence archive.
+It reuses the existing owner-source, Sigstore and OCI verifiers, and requires
+the published 0.16.1 run, product commit and digest to match. The existing
+OCI signature verifier still requires authorized read access to Zot.
+A successful review is evidence for the separate DEV pilot GO.
+
+For subsequent ordinary versions, `review_task013_handoff` in the same
+module derives the release identity from the original owner-approved signed
+evidence and verifies that the exported manifest bytes match the exact
+signed OCI reference. No per-version source edit or unsigned version/digest
+argument is needed. The first-pilot wrapper still requires the exact
+0.16.1 version, run, source and digest. Both return read-only evidence,
+not target approval. Real protected host admission, prior accepted rollback,
+signed DEV receipt production and PROD inactive-slot acceptance remain
+separate prerequisites. This source-only change does not alter Task014 HOLD.
+
+The same bounded Compose transaction now has a separate source-only
+`AnalyticsDevPilotCompose` adapter for ordinary updates of an **already
+accepted** pilot. It cannot create the first baseline. It fixes the target
+to omnilyzerdev, UID/GID 991, the reviewed rootless socket and the exact
+two Compose files. The pilot's root-owned outer custody must provide a
+separate mode-0700 journal directory owned by UID991; the read-only
+preflight reports that directory separately. Both stages retain their own
+host guards, signatures and target profiles. No live caller is installed.
+Provisioning the synthetic database, baseline, private secrets, functional
+probe and DEV policy remains subject to the independently reviewed pilot
+installation. PROD's existing inactive-slot gate is unchanged.
+
+### Durable unsigned DEV acceptance
+
+The ordinary transaction now records a canonical v2 DEV acceptance payload
+in the same SQLite commit as the successful functional outcome. The payload
+binds the exact source, OCI digest, Task013 version, originating run and
+signed manifest hash, and the consumed DEV approval ID. It is returned only
+after durable completion. Rollback, PROD execution, incomplete transactions
+and historical replay produce no new payload. The signed PROD consumer
+checks the exact Task013 identity as well as the existing DEV signature
+and owner target approval. The first-pilot baseline is not created by this
+ordinary-update path.
+
+This is unsigned local evidence, not a signature, deployment authorization
+or an installed receipt signer. The independently reviewed protected DEV
+receipt publisher must still authenticate the journal, actual functional
+probe and installed authority before signing. No private key is accessed
+or created here. The new journal binding deliberately denies incompatible
+historical bindings rather than silently migrating them; the direct pilot
+is not installed and no existing Task014 replay journal is changed.
+
+### Private Analytics product journey
+
+The source-only `AnalyticsDevPilotCompose.with_fixture` uses the existing
+Analytics login, current-user, Workspace list, scoped summary and logout
+API, rather than accepting readiness alone. Its fixture requires one
+synthetic example.invalid account, one owned Workspace with a known nonempty
+report and a distinct foreign Workspace. The fixed Node program runs in
+the exact observed pilot container as UID/GID 10001 and requests only its
+own loopback. Fixture credentials travel through stdin, not argv or logs.
+It checks unauthenticated denials, authenticated identity and report values,
+foreign Workspace denial, then logout and session revocation. A known
+failure returns false; uncertain execution/login/cleanup raises HOLD.
+The existing Compose adapter still checks container/digest identity before
+and after the probe. The production adapter and signing authority remain
+unchanged. This source does not create or authorize the fixture, start the
+pilot, or establish actual DEV acceptance. The independently reviewed host
+installation must supply the trusted synthetic account and dataset and
+qualify the exact transport on the real signed image.
