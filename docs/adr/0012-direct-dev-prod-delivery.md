@@ -174,3 +174,13 @@ It reuses the existing owner-source, Sigstore and OCI verifiers, and requires
 the published 0.16.1 run, product commit and digest to match. The existing
 OCI signature verifier still requires authorized read access to Zot.
 A successful review is evidence for the separate DEV pilot GO.
+
+For subsequent ordinary versions, `review_task013_handoff` in the same
+module derives the release identity from the original owner-approved signed
+evidence and verifies that the exported manifest bytes match the exact
+signed OCI reference. No per-version source edit or unsigned version/digest
+argument is needed. The first-pilot wrapper still requires the exact
+0.16.1 version, run, source and digest. Both return read-only evidence,
+not target approval. Real protected host admission, prior accepted rollback,
+signed DEV receipt production and PROD inactive-slot acceptance remain
+separate prerequisites. This source-only change does not alter Task014 HOLD.
