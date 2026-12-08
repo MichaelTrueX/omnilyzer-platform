@@ -184,3 +184,15 @@ argument is needed. The first-pilot wrapper still requires the exact
 not target approval. Real protected host admission, prior accepted rollback,
 signed DEV receipt production and PROD inactive-slot acceptance remain
 separate prerequisites. This source-only change does not alter Task014 HOLD.
+
+The same bounded Compose transaction now has a separate source-only
+`AnalyticsDevPilotCompose` adapter for ordinary updates of an **already
+accepted** pilot. It cannot create the first baseline. It fixes the target
+to omnilyzerdev, UID/GID 991, the reviewed rootless socket and the exact
+two Compose files. The pilot's root-owned outer custody must provide a
+separate mode-0700 journal directory owned by UID991; the read-only
+preflight reports that directory separately. Both stages retain their own
+host guards, signatures and target profiles. No live caller is installed.
+Provisioning the synthetic database, baseline, private secrets, functional
+probe and DEV policy remains subject to the independently reviewed pilot
+installation. PROD's existing inactive-slot gate is unchanged.

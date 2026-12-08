@@ -78,3 +78,17 @@ class DirectPilotPreflightTests(unittest.TestCase):
         """Treat inaccessible root custody as unknown, rather than absent."""
         with patch.object(Path, "lstat", side_effect=PermissionError):
             self.assertEqual(pilot._metadata(Path("/closed"), stat.S_ISDIR, 0), "inaccessible")
+
+    def test_journal_has_separate_exact_executor_custody(self):
+        """Require a UID991 private journal, not the root-owned outer custody."""
+        from types import SimpleNamespace
+
+        for uid, mode, expected in ((991, 0o700, "present"), (0, 0o700, "invalid"),
+                                    (991, 0o750, "invalid"), (991, 0o777, "invalid")):
+            with self.subTest(uid=uid, mode=mode), patch.object(
+                Path, "lstat", return_value=SimpleNamespace(st_uid=uid, st_mode=stat.S_IFDIR | mode),
+            ):
+                self.assertEqual(
+                    pilot._metadata(pilot.JOURNAL, stat.S_ISDIR, 991, exact_mode=0o700),
+                    expected,
+                )

@@ -25,6 +25,8 @@ NETWORK = "omnilyzer-analytics-backend-direct-pilot"
 HOST = "omnilyzerdev"
 PORT = 3147
 STATE = Path("/var/lib/omnilyzer/deployment/analytics/direct-pilot")
+# The root-owned outer custody and UID991-owned transaction journal are distinct.
+JOURNAL = STATE / "journal"
 TRUST = Path("/etc/omnilyzer/deployment/dev/analytics-direct-pilot")
 ROOTLESS_SOCKET = Path("/run/user/991/docker.sock")
 SECRET_NAMES = (
@@ -95,7 +97,7 @@ def render_review(digest: str) -> dict:
     }
 
 
-def _metadata(path: Path, kind, owner: int) -> str:
+def _metadata(path: Path, kind, owner: int, *, exact_mode: int | None = None) -> str:
     """Observe only ownership and type, distinguishing inaccessible from missing."""
     try:
         observed = path.lstat()
@@ -104,6 +106,8 @@ def _metadata(path: Path, kind, owner: int) -> str:
     except FileNotFoundError:
         return "missing"
     if not kind(observed.st_mode) or observed.st_uid != owner:
+        return "invalid"
+    if exact_mode is not None and stat.S_IMODE(observed.st_mode) != exact_mode:
         return "invalid"
     if not stat.S_ISSOCK(observed.st_mode) and observed.st_mode & 0o022:
         return "invalid"
@@ -123,6 +127,7 @@ def host_review() -> dict:
         "pilot_port": port,
         "rootless_socket": _metadata(ROOTLESS_SOCKET, stat.S_ISSOCK, 991),
         "pilot_custody": _metadata(STATE, stat.S_ISDIR, 0),
+        "pilot_journal": _metadata(JOURNAL, stat.S_ISDIR, 991, exact_mode=0o700),
         "pilot_secret_directory": _metadata(STATE / "secrets", stat.S_ISDIR, 0),
         "dev_policy_signers": _metadata(TRUST / "target-allowed-signers", stat.S_ISREG, 0),
     }

@@ -11,10 +11,12 @@ import fcntl
 import hashlib
 import json
 import os
+import stat
 import subprocess
 from pathlib import Path
 import tempfile
 import time
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -22,8 +24,9 @@ from deployment.analytics_direct_admission import (
     APPROVAL_NAMESPACE, DEV_APPROVAL_NAMESPACE, DEV_NAMESPACE, DEV_POLICY, OWNER, DEV,
     SignedAnalyticsAdmission,
 )
+from deployment import analytics_direct_compose as compose
 from deployment.analytics_direct_compose import (
-    AnalyticsProdCompose, DOCKER, IMAGE_PREFIX, PROJECT, SERVICE,
+    AnalyticsProdCompose, AnalyticsDevPilotCompose, DOCKER, IMAGE_PREFIX, PROJECT, SERVICE,
 )
 from deployment.analytics_direct_release import (
     DevAcceptance, DirectReleaseHold, ReleaseApproval, release_analytics,
@@ -315,3 +318,143 @@ class AnalyticsDirectReleaseTest(unittest.TestCase):
         with patch.object(self.runtime, "_functional_probe") as probe:
             self.assertFalse(self.runtime.check(digest("a")))
             probe.assert_not_called()
+
+
+class AnalyticsDirectDevPilotTest(unittest.TestCase):
+    """Verify the fixed DEV adapter without contacting a live daemon."""
+
+    def setUp(self):
+        """Create isolated state and a fake Docker runner for the dedicated project."""
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.state = Path(temp.name)
+        self.runtime = AnalyticsDevPilotCompose(lambda cid: cid == "f" * 64)
+        self.current = IMAGE_PREFIX + digest("a")
+        self.switches = []
+        self.calls = []
+        self.runtime._runner = SimpleNamespace(run=self._run_docker)
+        guard = patch.object(compose, "_require_dev_runtime")
+        self.guard = guard.start()
+        self.addCleanup(guard.stop)
+
+    def _run_docker(self, argv, *, cwd, environment, timeout):
+        """Reject any unexpected endpoint, project, service or command."""
+        self.assertEqual(argv[:len(compose.DEV_DOCKER)], compose.DEV_DOCKER)
+        self.assertEqual(cwd, compose.DEV_COMPOSE.parent)
+        command = argv[len(compose.DEV_DOCKER):]
+        self.calls.append(command)
+        if command[:2] == ("image", "inspect"):
+            return CommandResult(0, digest("d") + " " + json.dumps([command[-1]]), "")
+        if command[0] == "ps":
+            self.assertIn("label=com.docker.compose.project=" + compose.DEV_PROJECT, command)
+            self.assertIn("label=com.docker.compose.service=" + compose.DEV_SERVICE, command)
+            return CommandResult(0, "f" * 64, "")
+        if command[:2] == ("container", "inspect"):
+            return CommandResult(0, self.current + " " + digest("d") + " running", "")
+        if command[0] == "compose":
+            self.assertEqual(command, (
+                "compose", "--project-name", compose.DEV_PROJECT, "--project-directory",
+                str(compose.DEV_COMPOSE.parent), "--env-file", "/dev/null", "-f",
+                str(compose.DEV_COMPOSE), "--profile", "pilot", "up",
+                "--detach", "--no-deps", "--no-build", "--pull", "never", compose.DEV_SERVICE,
+            ))
+            self.assertEqual(environment, {
+                **compose.DEV_ENVIRONMENT,
+                "ANALYTICS_DIRECT_PILOT_IMAGE": environment["ANALYTICS_DIRECT_PILOT_IMAGE"],
+                "ANALYTICS_BLUE_IMAGE": environment["ANALYTICS_DIRECT_PILOT_IMAGE"],
+                "ANALYTICS_GREEN_IMAGE": environment["ANALYTICS_DIRECT_PILOT_IMAGE"],
+            })
+            self.current = environment["ANALYTICS_DIRECT_PILOT_IMAGE"]
+            self.switches.append(self.current.removeprefix(IMAGE_PREFIX))
+            return CommandResult(0, "", "")
+        raise AssertionError("unexpected DEV pilot Docker operation")
+
+    def release(self, candidate, previous, number):
+        """Use the existing transaction with a DEV-only fixture approval."""
+        admitted = FixtureAdmission(candidate, previous, number)
+        admitted.claim = replace(admitted.claim, stage="dev", dev_evidence_sha256=None)
+        admitted.accepted = None
+        return release_analytics(
+            "dev", admitted.claim.approval_id, state=self.state, admission=admitted,
+            runtime=self.runtime, deployment_enabled=True,
+        )
+
+    def test_two_dev_versions_share_the_same_transaction(self):
+        """Exercise two ordinary updates with no target or platform reconfiguration."""
+        self.assertEqual(self.release(digest("b"), digest("a"), 1).verified_digest, digest("b"))
+        self.assertEqual(self.release(digest("c"), digest("b"), 2).verified_digest, digest("c"))
+        self.assertTrue(self.release(digest("b"), digest("a"), 1).replayed)
+        self.assertEqual(self.switches, [digest("b"), digest("c")])
+        self.assertEqual(self.runtime.observed_digest(), digest("c"))
+        self.assertGreater(self.guard.call_count, 0)
+
+    def test_dev_probe_failure_rolls_back_without_prod_mutation(self):
+        """The same verified rollback applies to the isolated DEV profile."""
+        self.runtime._functional_probe = lambda cid: self.current != IMAGE_PREFIX + digest("b")
+        result = self.release(digest("b"), digest("a"), 1)
+        self.assertEqual((result.outcome, result.verified_digest), ("rolled_back", digest("a")))
+        self.assertEqual(self.switches, [digest("b"), digest("a")])
+
+    def test_dev_does_not_accept_prod_or_disabled_requests(self):
+        """Cross-stage and disabled requests never reach the fake Docker transport."""
+        admitted = FixtureAdmission(digest("b"), digest("a"), 1)
+        for stage, enabled in (("prod", True), ("dev", False)):
+            with self.assertRaises(DirectReleaseHold):
+                release_analytics(
+                    stage, admitted.claim.approval_id, state=self.state, admission=admitted,
+                    runtime=self.runtime, deployment_enabled=enabled,
+                )
+        self.assertEqual(self.calls, [])
+
+    def test_failed_host_guard_prevents_any_docker_call(self):
+        """The adapter does not fall back to the other host or another socket."""
+        self.guard.side_effect = DirectReleaseHold("fixture host mismatch")
+        with self.assertRaises(DirectReleaseHold):
+            self.runtime.observed_digest()
+        self.assertEqual(self.calls, [])
+
+
+class AnalyticsDirectDevCustodyTest(unittest.TestCase):
+    """Test actual DEV guard logic through metadata fixtures, not a real daemon."""
+
+    def test_dev_checks_both_reviewed_compose_inputs(self):
+        """Require the specific UID/GID, exact socket mode and both protected files."""
+        with (
+            patch.object(compose.socket, "gethostname", return_value="omnilyzerdev"),
+            patch.object(compose.os, "geteuid", return_value=991),
+            patch.object(compose.os, "getegid", return_value=991),
+            patch.object(Path, "lstat", return_value=SimpleNamespace(
+                st_mode=stat.S_IFSOCK | 0o1660, st_uid=991, st_gid=991,
+            )),
+            patch.object(compose, "_require_template") as template,
+        ):
+            compose._require_dev_runtime()
+            self.assertEqual(
+                [entry.args for entry in template.call_args_list],
+                [(compose.DEV_BASE, compose.DEV_BASE_SHA256),
+                 (compose.DEV_COMPOSE, compose.DEV_COMPOSE_SHA256)],
+            )
+
+    def test_wrong_host_and_socket_deny_before_template_read(self):
+        """Reject PROD, wrong identities and changed DEV socket ownership or mode."""
+        for host, uid, gid, mode, owner, group in (
+            ("truexmainserver", 991, 991, 0o1660, 991, 991),
+            ("omnilyzerdev", 990, 991, 0o1660, 991, 991),
+            ("omnilyzerdev", 991, 990, 0o1660, 991, 991),
+            ("omnilyzerdev", 991, 991, 0o1666, 991, 991),
+            ("omnilyzerdev", 991, 991, 0o1660, 990, 991),
+            ("omnilyzerdev", 991, 991, 0o1660, 991, 990),
+        ):
+            with self.subTest(host=host, uid=uid, gid=gid, mode=mode, owner=owner, group=group):
+                with (
+                    patch.object(compose.socket, "gethostname", return_value=host),
+                    patch.object(compose.os, "geteuid", return_value=uid),
+                    patch.object(compose.os, "getegid", return_value=gid),
+                    patch.object(Path, "lstat", return_value=SimpleNamespace(
+                        st_mode=stat.S_IFSOCK | mode, st_uid=owner, st_gid=group,
+                    )),
+                    patch.object(compose, "_require_template") as template,
+                ):
+                    with self.assertRaises(DirectReleaseHold):
+                        compose._require_dev_runtime()
+                    template.assert_not_called()
