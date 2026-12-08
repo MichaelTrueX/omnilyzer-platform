@@ -216,3 +216,22 @@ probe and installed authority before signing. No private key is accessed
 or created here. The new journal binding deliberately denies incompatible
 historical bindings rather than silently migrating them; the direct pilot
 is not installed and no existing Task014 replay journal is changed.
+
+### Private Analytics product journey
+
+The source-only `AnalyticsDevPilotCompose.with_fixture` uses the existing
+Analytics login, current-user, Workspace list, scoped summary and logout
+API, rather than accepting readiness alone. Its fixture requires one
+synthetic example.invalid account, one owned Workspace with a known nonempty
+report and a distinct foreign Workspace. The fixed Node program runs in
+the exact observed pilot container as UID/GID 10001 and requests only its
+own loopback. Fixture credentials travel through stdin, not argv or logs.
+It checks unauthenticated denials, authenticated identity and report values,
+foreign Workspace denial, then logout and session revocation. A known
+failure returns false; uncertain execution/login/cleanup raises HOLD.
+The existing Compose adapter still checks container/digest identity before
+and after the probe. The production adapter and signing authority remain
+unchanged. This source does not create or authorize the fixture, start the
+pilot, or establish actual DEV acceptance. The independently reviewed host
+installation must supply the trusted synthetic account and dataset and
+qualify the exact transport on the real signed image.

@@ -25,6 +25,7 @@ from .analytics_direct_pilot_preflight import (
     HOST as DEV_HOST, PROJECT as DEV_PROJECT, SERVICE as DEV_SERVICE,
     ROOTLESS_SOCKET as DEV_SOCKET,
 )
+from .analytics_direct_pilot_probe import PilotFixture, _run_pilot_probe
 from .analytics_direct_release import DirectReleaseHold
 from .docker_runtime import SubprocessCommandRunner
 from .policy import APPROVED_OCI_HOST, validate_digest
@@ -257,3 +258,25 @@ class AnalyticsDevPilotCompose(_FixedAnalyticsCompose):
     def _require_runtime(self) -> None:
         """Use the fixed DEV host and two immutable Compose files."""
         _require_dev_runtime()
+
+    @classmethod
+    def with_fixture(cls, fixture: PilotFixture) -> AnalyticsDevPilotCompose:
+        """Bind the actual product smoke test to this fixed pilot adapter.
+
+        A separately approved installation must supply an isolated, seeded
+        synthetic account and dataset. No live credentials are obtained here.
+        """
+        if type(fixture) is not PilotFixture:
+            raise DirectReleaseHold("synthetic fixture required")
+        fixture.validate()
+
+        def probe(container: str) -> bool:
+            """Reject another service before entering the exact candidate."""
+            observed = runtime._observe()
+            if observed[0] != container or observed[2] != "running":
+                raise DirectReleaseHold("pilot container changed before functional probe")
+            runtime._require_runtime()
+            return _run_pilot_probe(DEV_DOCKER, container, fixture, DEV_ENVIRONMENT)
+
+        runtime = cls(probe)
+        return runtime

@@ -347,6 +347,7 @@ class AnalyticsDirectDevPilotTest(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.state = Path(temp.name)
+        self.approval_expiry = int(time.time()) + 60
         self.runtime = AnalyticsDevPilotCompose(lambda cid: cid == "f" * 64)
         self.current = IMAGE_PREFIX + digest("a")
         self.switches = []
@@ -391,7 +392,10 @@ class AnalyticsDirectDevPilotTest(unittest.TestCase):
     def release(self, candidate, previous, number):
         """Use the existing transaction with a DEV-only fixture approval."""
         admitted = FixtureAdmission(candidate, previous, number)
-        admitted.claim = replace(admitted.claim, stage="dev", dev_evidence_sha256=None)
+        admitted.claim = replace(
+            admitted.claim, stage="dev", dev_evidence_sha256=None,
+            expires_at=self.approval_expiry,
+        )
         admitted.accepted = None
         return release_analytics(
             "dev", admitted.claim.approval_id, state=self.state, admission=admitted,
