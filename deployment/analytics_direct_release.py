@@ -3,12 +3,13 @@
 Purpose: Run one already authorized Analytics application release on an
     existing host, with a durable outcome and no release-platform upgrade.
 Related: analytics_signed_release_consumer.py, analytics_direct_compose.py,
-    direct_dev_prod_preflight.py and ADR 0012.
+    analytics_direct_admission.py, direct_dev_prod_preflight.py and ADR 0012.
 Security: No CLI or service invokes this module. Installed admission must
     verify real Task013 evidence, DEV acceptance and stage-specific authority.
 """
 from __future__ import annotations
 
+from collections.abc import Callable
 from contextlib import closing
 from dataclasses import asdict, dataclass
 import fcntl
@@ -93,12 +94,13 @@ class Runtime(Protocol):
 
 @dataclass(frozen=True, slots=True)
 class ReleaseResult:
-    """Return a durable outcome; any DEV receipt is unsigned, inert evidence."""
+    """Keep canonical receipt bytes separate from the optional detached signature."""
 
     outcome: str
     verified_digest: str
     replayed: bool = False
     unsigned_dev_receipt: bytes | None = None
+    dev_signature: bytes | None = None
 
 
 def validate_admission(
@@ -152,8 +154,21 @@ def release_analytics(
     deployment_enabled: bool = False,
 ) -> ReleaseResult:
     """Serialize one release, consume approval before mutation and fail closed on ambiguity."""
+    return _run_serialized(
+        stage, approval_id, state=state, admission=admission, runtime=runtime,
+        deployment_enabled=deployment_enabled, publish=None,
+    )
+
+
+def _run_serialized(
+    stage: str, approval_id: str, *, state: Path, admission: Admission, runtime: Runtime,
+    deployment_enabled: bool, publish: Callable[[bytes], bytes] | None,
+) -> ReleaseResult:
+    """Keep the private pilot's optional attestation inside the existing lock."""
     if deployment_enabled is not True:
         raise DirectReleaseHold("direct Analytics deployment is disabled")
+    if publish is not None and stage != "dev":
+        raise DirectReleaseHold("receipt publication is DEV only")
     if stage != runtime.stage:
         raise DirectReleaseHold("requested stage differs from the installed runtime")
     fd = os.open(state, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -165,7 +180,7 @@ def release_analytics(
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise DirectReleaseHold("an Analytics release already holds the local lock") from None
-        return _release_locked(stage, approval_id, state, fd, admission, runtime)
+        return _release_locked(stage, approval_id, state, fd, admission, runtime, publish)
     finally:
         os.close(fd)
 
@@ -205,9 +220,23 @@ def _unsigned_dev_receipt(
     return (json.dumps(record, sort_keys=True, separators=(",", ":")) + "\n").encode()
 
 
+def _require_private_database(state_fd: int) -> None:
+    """Allow only private, regular executor-owned SQLite files under the lock."""
+    for suffix in ("", "-journal", "-wal", "-shm"):
+        try:
+            info = os.stat("releases.sqlite" + suffix, dir_fd=state_fd, follow_symlinks=False)
+        except FileNotFoundError:
+            continue
+        if (
+            not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+            or info.st_uid != os.geteuid() or info.st_mode & 0o022
+        ):
+            raise DirectReleaseHold("private release database required")
+
+
 def _release_locked(
     stage: str, approval_id: str, state: Path, state_fd: int,
-    admission: Admission, runtime: Runtime,
+    admission: Admission, runtime: Runtime, publish: Callable[[bytes], bytes] | None,
 ) -> ReleaseResult:
     """Track the entire operation under one host-local lock and journal."""
     validate_sha256(approval_id, "approval_id")
@@ -219,6 +248,8 @@ def _release_locked(
         "release_run_id": evidence.release_run_id,
         "task013_manifest_sha256": evidence.manifest_sha256,
     }, sort_keys=True, separators=(",", ":"))
+    if publish is not None:
+        _require_private_database(state_fd)
     with closing(sqlite3.connect(state / "releases.sqlite")) as journal:
         journal.execute("PRAGMA synchronous=FULL")
         journal.execute(
@@ -230,6 +261,16 @@ def _release_locked(
                 "CREATE TABLE IF NOT EXISTS dev_receipts ("
                 "approval TEXT PRIMARY KEY, receipt BLOB NOT NULL)"
             )
+            # NULL means a committed deployment still lacks verified publication.
+            # Never re-sign or chain an update through an ambiguous completion.
+            journal.execute(
+                "CREATE TABLE IF NOT EXISTS dev_publications ("
+                "approval TEXT PRIMARY KEY, signature BLOB)"
+            )
+            if journal.execute(
+                "SELECT 1 FROM dev_publications WHERE signature IS NULL LIMIT 1"
+            ).fetchone():
+                raise DirectReleaseHold("DEV publication requires reconciliation")
         if journal.execute("SELECT 1 FROM releases WHERE outcome = 'in_progress'").fetchone():
             raise DirectReleaseHold("an interrupted release requires reconciliation")
         existing = journal.execute(
@@ -261,6 +302,8 @@ def _release_locked(
         with journal:
             if receipt is not None:
                 journal.execute("INSERT INTO dev_receipts VALUES (?, ?)", (approval_id, receipt))
+                if publish is not None:
+                    journal.execute("INSERT INTO dev_publications VALUES (?, NULL)", (approval_id,))
             changed = journal.execute(
                 "UPDATE releases SET outcome = ?, active_digest = ? "
                 "WHERE approval = ? AND outcome = 'in_progress'",
@@ -270,7 +313,53 @@ def _release_locked(
                 raise DirectReleaseHold("release completion lost its journal binding")
         # SQLite commits both outcome and receipt or neither. No bytes escape
         # the transaction before that durable completion succeeds.
-        return ReleaseResult(result.outcome, result.verified_digest, unsigned_dev_receipt=receipt)
+        signature = None
+        if receipt is not None and publish is not None:
+            signature = _publish_committed(
+                journal, approval, identity, receipt, publish,
+            )
+        return ReleaseResult(
+            result.outcome, result.verified_digest, unsigned_dev_receipt=receipt,
+            dev_signature=signature,
+        )
+
+
+def _publish_committed(
+    journal: sqlite3.Connection, approval: ReleaseApproval, identity: str,
+    receipt: bytes, publish: Callable[[bytes], bytes],
+) -> bytes:
+    """Publish only the exact fresh commit. Leave uncertain attempts pending."""
+    lookup = (
+        "SELECT binding, outcome, active_digest, receipt, signature FROM releases "
+        "JOIN dev_receipts USING (approval) JOIN dev_publications USING (approval) "
+        "WHERE approval = ?"
+    )
+    expected = (identity, "deployed", approval.candidate_digest, receipt)
+    key = (approval.approval_id,)
+    try:
+        with journal:
+            journal.execute("BEGIN IMMEDIATE")
+            if journal.execute(lookup, key).fetchmany(2) != [(*expected, None)]:
+                raise DirectReleaseHold("committed DEV evidence changed")
+            _require_current_approval(approval)
+            signature = publish(receipt)
+            _require_current_approval(approval)
+            if type(signature) is not bytes or not 0 < len(signature) <= 8192:
+                raise DirectReleaseHold("missing DEV signature")
+            updated = journal.execute(
+                "UPDATE dev_publications SET signature = ? "
+                "WHERE approval = ? AND signature IS NULL", (signature, approval.approval_id),
+            )
+            if (
+                updated.rowcount != 1
+                or journal.execute(lookup, key).fetchmany(2) != [(*expected, signature)]
+            ):
+                raise DirectReleaseHold("publication row changed")
+    except Exception:
+        # A provider exception may contain private diagnostics. The completed
+        # deployment remains recorded, even if the signature commit failed.
+        raise DirectReleaseHold("DEV publication requires reconciliation") from None
+    return signature
 
 
 def _activate(runtime: Runtime, approval: ReleaseApproval) -> ReleaseResult:

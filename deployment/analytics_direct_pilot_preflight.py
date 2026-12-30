@@ -2,7 +2,7 @@
 
 Purpose: Check the short Analytics DEV pilot profile and host prerequisites.
 Related: runtime/dev/analytics.compose.direct-pilot.yaml,
-    analytics_direct_admission.py and ADR 0012.
+    analytics_direct_admission.py, analytics_direct_release.py and ADR 0012.
 This preflight does not read secrets, connect to Docker, access registries,
     verify a release signature or authorize a deployment.
 """
@@ -130,6 +130,7 @@ def host_review() -> dict:
         "pilot_journal": _metadata(JOURNAL, stat.S_ISDIR, 991, exact_mode=0o700),
         "pilot_secret_directory": _metadata(STATE / "secrets", stat.S_ISDIR, 0),
         "dev_policy_signers": _metadata(TRUST / "target-allowed-signers", stat.S_ISREG, 0),
+        "dev_receipt_signers": _metadata(TRUST / "receipt-allowed-signers", stat.S_ISREG, 0),
     }
 
 

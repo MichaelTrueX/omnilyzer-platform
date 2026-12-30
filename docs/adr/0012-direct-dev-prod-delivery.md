@@ -2,7 +2,8 @@
 File: docs/adr/0012-direct-dev-prod-delivery.md
 Purpose: Record the two-server development, owner preview and immutable release decision.
 Related: AGENTS.md, docs/adr/0006-immutable-oci-deployment-and-promotion.md,
-deployment/direct_dev_prod_preflight.py, deployment/controller.py (historical),
+deployment/direct_dev_prod_preflight.py, deployment/analytics_direct_admission.py,
+deployment/analytics_direct_release.py, deployment/controller.py (historical),
 docs/operations/dev-prod-direct-delivery.md.
 -->
 
@@ -235,3 +236,35 @@ unchanged. This source does not create or authorize the fixture, start the
 pilot, or establish actual DEV acceptance. The independently reviewed host
 installation must supply the trusted synthetic account and dataset and
 qualify the exact transport on the real signed image.
+
+### Verified publication of a DEV receipt
+
+The disabled `release_verified_pilot` entry point in
+[Analytics admission](../../deployment/analytics_direct_admission.py) fixes the
+private journal and constructs the existing fixture-bound DEV adapter. The
+installed target approval and receipt verification keys must be distinct.
+Both public signer files live under the existing protected pilot trust
+directory as `target-allowed-signers` and `receipt-allowed-signers`.
+The read-only host check reports their accessibility. Only original signed
+Task013 and previously accepted rollback evidence may be supplied by the
+independently reviewed host installation.
+
+A fresh successful functional check commits the unsigned v2 receipt and a
+pending publication together. Under the same release lock, the publisher
+checks that committed record and the exact running container. It sends only
+the approval ID to an independently protected attestation provider, verifies
+the returned OpenSSH signature over the original bytes and checks the same
+container again. It reads back the complete joined record before committing
+and returning the detached signature. PROD still requires its own owner
+approval, the matching DEV audit event and the existing inactive-slot checks.
+
+The provider must independently establish the approved installation, consumed
+approval, real functional result and committed identity. It must reject replay
+and use a bounded, read-only observation without acquiring a second release
+or database write lock. The UID991 journal alone cannot authorize a signature.
+No private key belongs in this worker. Provisioning and qualifying that
+provider remain separate live work. No service or caller is enabled here.
+
+An uncertain publication preserves the deployed outcome and blocks further
+updates for reconciliation. Never rerun activation or reissue a signature
+from an old row. A verified rollback or historical replay yields no signature.

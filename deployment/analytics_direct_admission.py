@@ -1,9 +1,10 @@
 """File: deployment/analytics_direct_admission.py
 
-Purpose: Verify one separately scoped Analytics target approval and, for
-    PROD, the signed DEV functional acceptance for the same release.
+Purpose: Verify Analytics target approvals and publish or consume a
+    detached DEV functional receipt for the exact verified release.
 Related: analytics_direct_release.py, analytics_signed_release_consumer.py
-    and release/analytics_owner_source_selection.py.
+    analytics_direct_compose.py, analytics_direct_pilot_preflight.py and
+    release/analytics_owner_source_selection.py.
 A trusted installation must supply approved public signer bytes and the
 original Task013 review callback. Nothing here installs trust or signs a GO.
 """
@@ -11,14 +12,21 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from contextlib import ExitStack
+import base64
 import fcntl
 import hashlib
 import json
 import os
+from pathlib import Path
+import stat
 import subprocess
 
+from .analytics_direct_compose import AnalyticsDevPilotCompose
+from .analytics_direct_pilot_preflight import JOURNAL, TRUST
+from .analytics_direct_pilot_probe import PilotFixture
 from .analytics_direct_release import (
     DEV_RECEIPT_FIELDS, DEV_RECEIPT_KIND, DevAcceptance, DirectReleaseHold, ReleaseApproval,
+    ReleaseResult, _run_serialized,
 )
 from .analytics_signed_release_consumer import AnalyticsSignedEvidenceReview
 from .policy import APPROVED_OCI_HOST, validate_sha256
@@ -34,6 +42,7 @@ DEV_POLICY = "omnilyzer-analytics-dev-policy"
 _LIMIT = 8192
 
 
+# Section 1: Closed payloads and isolated OpenSSH verification.
 def _closed_record(raw: bytes, fields: set[str]) -> dict:
     """Require bounded canonical signed JSON with no unknown or duplicate fields."""
     if type(raw) is not bytes or not 0 < len(raw) <= _LIMIT:
@@ -84,6 +93,7 @@ def _verify_signature(
         raise DirectReleaseHold("release signature did not verify")
 
 
+# Section 2: Existing target approval and PROD receipt admission.
 class SignedAnalyticsAdmission:
     """Combine the original Task013 review with separate target and DEV evidence."""
 
@@ -176,3 +186,98 @@ class SignedAnalyticsAdmission:
         return DevAcceptance(
             data["source_commit"], data["digest"], hashlib.sha256(self._dev_receipt).hexdigest(),
         )
+
+
+# Section 3: Fixed DEV public authorities. The executor never holds a signing key.
+def _require_protected_directory(path: Path) -> None:
+    """Reject links and non-root or writable ancestors of pilot state and trust."""
+    try:
+        for directory in (*path.parents, path):
+            info = directory.lstat()
+            if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+                raise ValueError
+    except (OSError, ValueError):
+        raise DirectReleaseHold("protected pilot directory required") from None
+
+
+def _pilot_authority(name: str, identity: str, namespace: str) -> tuple[bytes, bytes]:
+    """Read one protected public signer and its key identity before any switch."""
+    try:
+        _require_protected_directory(TRUST)
+        descriptor = os.open(
+            TRUST / name, os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NONBLOCK,
+        )
+        with os.fdopen(descriptor, "rb") as stream:
+            info = os.fstat(stream.fileno())
+            if (
+                not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_nlink != 1
+                or info.st_mode & 0o022 or not 0 < info.st_size <= _LIMIT
+            ):
+                raise ValueError
+            signers = stream.read(_LIMIT + 1)
+        prefix = f'{identity} namespaces="{namespace}" ssh-ed25519 '.encode()
+        if (
+            len(signers) != info.st_size or not signers.startswith(prefix)
+            or not signers.endswith(b"\n") or signers.count(b"\n") != 1
+            or b"\0" in signers or b"\r" in signers
+        ):
+            raise ValueError
+        key = base64.b64decode(signers[len(prefix):-1].split(b" ", 1)[0], validate=True)
+        if len(key) != 51 or not key.startswith(b"\0\0\0\x0bssh-ed25519\0\0\0\x20"):
+            raise ValueError
+        return signers, key
+    except (OSError, ValueError):
+        raise DirectReleaseHold("protected DEV pilot signer unavailable") from None
+
+
+def release_verified_pilot(
+    approval: bytes, approval_signature: bytes, *, fixture: PilotFixture,
+    review_task013: Callable[[], AnalyticsSignedEvidenceReview],
+    review_rollback: Callable[[], AnalyticsSignedEvidenceReview],
+    attest_by_id: Callable[[str], bytes], deployment_enabled: bool = False,
+) -> ReleaseResult:
+    """Run a fresh admitted DEV update and durably pair it with a verified signature.
+
+    Only the reviewed installation supplies the original evidence reviewers,
+    synthetic fixture and bounded independent attestation transport. Its
+    protected signer must reconstruct and authorize the receipt independently.
+    The only value sent to it is the consumed approval ID. No signing service,
+    private key, first installation, remote entry point or GO is created here.
+    """
+    if deployment_enabled is not True:
+        raise DirectReleaseHold("direct Analytics deployment is disabled")
+    if (
+        type(approval) is not bytes or not 0 < len(approval) <= _LIMIT
+        or not all(callable(fn) for fn in (review_task013, review_rollback, attest_by_id))
+    ):
+        raise DirectReleaseHold("installed DEV pilot inputs required")
+    runtime = AnalyticsDevPilotCompose.with_fixture(fixture)
+    runtime._require_runtime()
+    _require_protected_directory(JOURNAL.parent)
+    policy, policy_key = _pilot_authority(
+        "target-allowed-signers", DEV_POLICY, DEV_APPROVAL_NAMESPACE,
+    )
+    signers, receipt_key = _pilot_authority("receipt-allowed-signers", DEV, DEV_NAMESPACE)
+    if policy_key == receipt_key:
+        raise DirectReleaseHold("DEV approval and receipt keys must differ")
+    approval_id = hashlib.sha256(approval).hexdigest()
+    admission = SignedAnalyticsAdmission(
+        review_task013, review_rollback=review_rollback, approval=approval,
+        approval_signature=approval_signature, target_signers=policy,
+    )
+
+    def publish(receipt: bytes) -> bytes:
+        """Verify a detached attestation over the exact committed canonical bytes."""
+        record = _closed_record(receipt, set(DEV_RECEIPT_FIELDS))
+        if record["kind"] != DEV_RECEIPT_KIND or record["dev_approval_id"] != approval_id:
+            raise DirectReleaseHold("unexpected DEV receipt")
+        runtime.require_probed_container(record["digest"])
+        signature = attest_by_id(approval_id)
+        _verify_signature(receipt, signature, signers, namespace=DEV_NAMESPACE, identity=DEV)
+        runtime.require_probed_container(record["digest"])
+        return signature
+
+    return _run_serialized(
+        "dev", approval_id, state=JOURNAL, admission=admission, runtime=runtime,
+        deployment_enabled=deployment_enabled, publish=publish,
+    )

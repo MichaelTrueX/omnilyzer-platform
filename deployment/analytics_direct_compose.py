@@ -3,7 +3,8 @@
 Purpose: Share one ordinary Analytics digest-switch implementation between
     the dedicated DEV pilot and the proposed PROD single-slot adapter.
     Neither provisions networks, databases, credentials or ingress.
-Related: analytics_direct_release.py, analytics_direct_pilot_preflight.py,
+Related: analytics_direct_release.py, analytics_direct_admission.py,
+    analytics_direct_pilot_preflight.py,
     runtime/dev/analytics.compose.direct-pilot.yaml,
     runtime/prod/analytics.compose.private.yaml and docker_runtime.py.
 Requires a separately installed and approved admission flow and functional
@@ -133,6 +134,7 @@ class _FixedAnalyticsCompose:
         """Require a probe scoped to the given container and its own authentication."""
         self._functional_probe = functional_probe
         self._runner = SubprocessCommandRunner()
+        self._accepted: tuple[str, str, str] | None = None
 
     def _docker(self, *args: str, image: str = "", timeout: float = 15) -> str:
         """Run bounded argv against the fixed rootless socket with a closed environment."""
@@ -203,14 +205,18 @@ class _FixedAnalyticsCompose:
 
     def check(self, expected_digest: str) -> bool:
         """Check the exact digest and container before and after the functional probe."""
+        self._accepted = None
         observed = self._observe()
         container, digest, status = observed
-        return (
+        if (
             digest == validate_digest(expected_digest)
             and status == "running"
             and self._functional_probe(container) is True
             and self._observe() == observed
-        )
+        ):
+            self._accepted = observed
+            return True
+        return False
 
 
 # Section 3: No automatic activation. Each adapter retains its own host guard.
@@ -258,6 +264,14 @@ class AnalyticsDevPilotCompose(_FixedAnalyticsCompose):
     def _require_runtime(self) -> None:
         """Use the fixed DEV host and two immutable Compose files."""
         _require_dev_runtime()
+
+    def require_probed_container(self, digest: str) -> None:
+        """Bind publication to the same running container that passed the probe."""
+        if (
+            self._accepted is None or self._accepted[1] != validate_digest(digest)
+            or self._observe() != self._accepted
+        ):
+            raise DirectReleaseHold("DEV acceptance container changed")
 
     @classmethod
     def with_fixture(cls, fixture: PilotFixture) -> AnalyticsDevPilotCompose:

@@ -2,9 +2,11 @@
 
 Purpose: Exercise two ordinary releases, functional failure, rollback and
     replay through the fixed Compose adapter and the durable release journal.
-Related: deployment/analytics_direct_{release,compose}.py.
+Related: deployment/analytics_direct_{release,compose,admission}.py and
+    test_analytics_direct_pilot_probe.py. Only disposable test keys are used.
 The Docker transport and verified admission are local fixtures.
 """
+from contextlib import closing
 from dataclasses import replace
 import errno
 import fcntl
@@ -25,7 +27,9 @@ from deployment.analytics_direct_admission import (
     APPROVAL_NAMESPACE, DEV_APPROVAL_NAMESPACE, DEV_NAMESPACE, DEV_POLICY, OWNER, DEV,
     SignedAnalyticsAdmission,
 )
+from deployment import analytics_direct_admission as admission
 from deployment import analytics_direct_compose as compose
+from deployment.tests.test_analytics_direct_pilot_probe import FIXTURE
 from deployment.analytics_direct_compose import (
     AnalyticsProdCompose, AnalyticsDevPilotCompose, DOCKER, IMAGE_PREFIX, PROJECT, SERVICE,
 )
@@ -339,7 +343,7 @@ class AnalyticsDirectReleaseTest(unittest.TestCase):
             probe.assert_not_called()
 
 
-class AnalyticsDirectDevPilotTest(unittest.TestCase):
+class _DevPilotCase(unittest.TestCase):
     """Verify the fixed DEV adapter without contacting a live daemon."""
 
     def setUp(self):
@@ -349,6 +353,7 @@ class AnalyticsDirectDevPilotTest(unittest.TestCase):
         self.state = Path(temp.name)
         self.approval_expiry = int(time.time()) + 60
         self.runtime = AnalyticsDevPilotCompose(lambda cid: cid == "f" * 64)
+        self.container = "f" * 64
         self.current = IMAGE_PREFIX + digest("a")
         self.switches = []
         self.calls = []
@@ -368,7 +373,7 @@ class AnalyticsDirectDevPilotTest(unittest.TestCase):
         if command[0] == "ps":
             self.assertIn("label=com.docker.compose.project=" + compose.DEV_PROJECT, command)
             self.assertIn("label=com.docker.compose.service=" + compose.DEV_SERVICE, command)
-            return CommandResult(0, "f" * 64, "")
+            return CommandResult(0, self.container, "")
         if command[:2] == ("container", "inspect"):
             return CommandResult(0, self.current + " " + digest("d") + " running", "")
         if command[0] == "compose":
@@ -402,6 +407,10 @@ class AnalyticsDirectDevPilotTest(unittest.TestCase):
             runtime=self.runtime, deployment_enabled=True,
         )
 
+
+class AnalyticsDirectDevPilotTest(_DevPilotCase):
+    """Exercise ordinary unsigned DEV operation with the existing adapter."""
+
     def test_two_dev_versions_share_the_same_transaction(self):
         """Exercise two ordinary updates with no target or platform reconfiguration."""
         self.assertEqual(self.release(digest("b"), digest("a"), 1).verified_digest, digest("b"))
@@ -427,7 +436,7 @@ class AnalyticsDirectDevPilotTest(unittest.TestCase):
             "release_version": "1.0.1", "release_run_id": 1,
             "task013_manifest_sha256": "f" * 64, "dev_approval_id": "1" * 64,
         })
-        with sqlite3.connect(self.state / "releases.sqlite") as journal:
+        with closing(sqlite3.connect(self.state / "releases.sqlite")) as journal, journal:
             row = journal.execute(
                 "SELECT releases.outcome, dev_receipts.receipt FROM releases "
                 "JOIN dev_receipts USING (approval) WHERE approval = ?", ("1" * 64,),
@@ -444,20 +453,20 @@ class AnalyticsDirectDevPilotTest(unittest.TestCase):
         self.runtime._functional_probe = lambda cid: self.current != IMAGE_PREFIX + digest("b")
         result = self.release(digest("b"), digest("a"), 1)
         self.assertIsNone(result.unsigned_dev_receipt)
-        with sqlite3.connect(self.state / "releases.sqlite") as journal:
+        with closing(sqlite3.connect(self.state / "releases.sqlite")) as journal, journal:
             self.assertEqual(journal.execute("SELECT count(*) FROM dev_receipts").fetchone(), (0,))
 
     def test_dev_receipt_commit_failure_leaves_attempt_in_progress(self):
         """An injected completion failure cannot publish evidence or rerun a deployment."""
         self.release(digest("b"), digest("a"), 1)
-        with sqlite3.connect(self.state / "releases.sqlite") as journal:
+        with closing(sqlite3.connect(self.state / "releases.sqlite")) as journal, journal:
             journal.execute(
                 "CREATE TRIGGER fixture_fail BEFORE INSERT ON dev_receipts "
                 "BEGIN SELECT RAISE(ABORT, 'fixture'); END"
             )
         with self.assertRaises(sqlite3.IntegrityError):
             self.release(digest("c"), digest("b"), 2)
-        with sqlite3.connect(self.state / "releases.sqlite") as journal:
+        with closing(sqlite3.connect(self.state / "releases.sqlite")) as journal, journal:
             self.assertEqual(journal.execute(
                 "SELECT outcome FROM releases WHERE approval = ?", ("2" * 64,),
             ).fetchone(), ("in_progress",))
@@ -529,3 +538,288 @@ class AnalyticsDirectDevCustodyTest(unittest.TestCase):
                     with self.assertRaises(DirectReleaseHold):
                         compose._require_dev_runtime()
                     template.assert_not_called()
+
+
+# Section: Signed DEV publication and compatibility with the existing PROD consumer.
+class PilotPublicationTests(_DevPilotCase):
+    """Use real local signatures, simulated installed custody and fake Docker."""
+
+    def setUp(self):
+        """Prepare independent target, receipt and owner keys for one DEV update."""
+        super().setUp()
+        self.database = self.state / "releases.sqlite"
+        self.keys = {}
+        for identity, namespace in (
+            (DEV_POLICY, DEV_APPROVAL_NAMESPACE), (DEV, DEV_NAMESPACE), (OWNER, APPROVAL_NAMESPACE),
+        ):
+            key = self.state / identity
+            subprocess.run(
+                ("/usr/bin/ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key)),
+                check=True, capture_output=True,
+            )
+            self.keys[identity] = (
+                f'{identity} namespaces="{namespace}" '.encode() + key.with_suffix(".pub").read_bytes()
+            )
+        self.candidate = FixtureAdmission(digest("b"), digest("a"), 1).evidence
+        self.previous = replace(
+            self.candidate, image=IMAGE_PREFIX + digest("a"), manifest_sha256="e" * 64,
+            source=replace(self.candidate.source, oci_manifest_digest=digest("a")),
+        )
+        self.target = {
+            "scope": "analytics-application-only-rollback-compatible-v1",
+            "stage": "dev", "source_commit": "1" * 40, "candidate_digest": digest("b"),
+            "previous_digest": digest("a"), "dev_evidence_sha256": None,
+            "expires_at": self.approval_expiry, "task013_manifest_sha256": "f" * 64,
+            "rollback_manifest_sha256": "e" * 64,
+        }
+        self.raw = self.canonical(self.target)
+        self.approval_id = hashlib.sha256(self.raw).hexdigest()
+        self.target_signature = self.sign(DEV_POLICY, DEV_APPROVAL_NAMESPACE, self.raw)
+        self.signed_bytes = self.canonical({
+            "kind": DEV_RECEIPT_KIND, "source_commit": "1" * 40, "digest": digest("b"),
+            "release_version": "1.0.1", "release_run_id": 1,
+            "task013_manifest_sha256": "f" * 64, "dev_approval_id": self.approval_id,
+        })
+        self.requests = []
+        self.enterContext(patch.object(admission, "JOURNAL", self.state))
+        self.enterContext(patch.object(admission, "_require_protected_directory"))
+        self.enterContext(patch.object(compose, "SubprocessCommandRunner", return_value=self.runtime._runner))
+        self.probe = self.enterContext(patch.object(compose, "_run_pilot_probe", return_value=True))
+        self.authority = self.enterContext(patch.object(
+            admission, "_pilot_authority", side_effect=self.authority_fixture,
+        ))
+
+    def authority_fixture(self, name, identity, namespace):
+        """Substitute only the installed public authority lookup."""
+        self.assertIn(name, {"target-allowed-signers", "receipt-allowed-signers"})
+        return self.keys[identity], self.keys[identity].split()[3]
+
+    @staticmethod
+    def canonical(record):
+        """Serialize the independent test signer input with a final LF."""
+        return (json.dumps(record, sort_keys=True, separators=(",", ":")) + "\n").encode()
+
+    def sign(self, identity, namespace, raw):
+        """Generate an actual detached signature without touching installed credentials."""
+        return subprocess.run(
+            ("/usr/bin/ssh-keygen", "-Y", "sign", "-f", str(self.state / identity), "-n", namespace),
+            input=raw, check=True, capture_output=True,
+        ).stdout
+
+    def attest(self, approval_id):
+        """Observe a committed row from another connection while the release lock is held."""
+        self.requests.append(approval_id)
+        self.assertEqual(approval_id, self.approval_id)
+        with closing(sqlite3.connect(self.database)) as db:
+            self.assertEqual(db.execute(
+                "SELECT outcome, receipt, signature FROM releases JOIN dev_receipts USING (approval) "
+                "JOIN dev_publications USING (approval) WHERE approval = ?", (approval_id,),
+            ).fetchone(), ("deployed", self.signed_bytes, None))
+        fd = os.open(self.state, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            with self.assertRaises(BlockingIOError):
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        finally:
+            os.close(fd)
+        return self.sign(DEV, DEV_NAMESPACE, self.signed_bytes)
+
+    def pilot(self, *, enabled=True, provider=None):
+        """Exercise the fixed fixture-bound entry point without installing anything."""
+        return admission.release_verified_pilot(
+            self.raw, self.target_signature, fixture=FIXTURE, deployment_enabled=enabled,
+            review_task013=lambda: self.candidate, review_rollback=lambda: self.previous,
+            attest_by_id=self.attest if provider is None else provider,
+        )
+
+    def test_publication_verifies_with_original_prod_admission_and_never_reissues(self):
+        """The owner's separate PROD approval hashes the payload, never its wrapper."""
+        issued = self.pilot()
+        self.assertEqual(self.probe.call_count, 2)
+        self.assertEqual(issued.unsigned_dev_receipt, self.signed_bytes)
+        with closing(sqlite3.connect(self.database)) as db:
+            self.assertEqual(db.execute("SELECT signature FROM dev_publications").fetchall(),
+                             [(issued.dev_signature,)])
+        evidence_hash = hashlib.sha256(self.signed_bytes).hexdigest()
+        prod = self.canonical({**self.target, "stage": "prod", "dev_evidence_sha256": evidence_hash})
+        consumer = SignedAnalyticsAdmission(
+            lambda: self.candidate, review_rollback=lambda: self.previous, approval=prod,
+            approval_signature=self.sign(OWNER, APPROVAL_NAMESPACE, prod),
+            target_signers=self.keys[OWNER], dev_receipt=issued.unsigned_dev_receipt,
+            dev_signature=issued.dev_signature, dev_signers=self.keys[DEV],
+        )
+        verified, target, accepted = consumer.verify(hashlib.sha256(prod).hexdigest())
+        self.assertEqual(verified, self.candidate)
+        self.assertEqual(accepted.evidence_sha256, target.dev_evidence_sha256)
+        replay = self.pilot()
+        self.assertTrue(replay.replayed)
+        self.assertIsNone(replay.dev_signature)
+        self.assertIsNone(replay.unsigned_dev_receipt)
+        self.assertEqual(self.requests, [self.approval_id])
+        self.assertEqual(self.switches, [digest("b")])
+
+    def test_rollback_never_requests_a_signature(self):
+        """Only the successful candidate may reach the attestation boundary."""
+        self.probe.side_effect = [True, False, True]
+        result = self.pilot()
+        self.assertEqual(result.outcome, "rolled_back")
+        self.assertIsNone(result.dev_signature)
+        self.assertEqual(self.requests, [])
+        with closing(sqlite3.connect(self.database)) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM dev_publications").fetchone(), (0,))
+
+    def test_wrong_signature_consumes_attempt_and_blocks_replay(self):
+        """An altered Task013 identity cannot be published or silently retried."""
+        self.signed_bytes = self.signed_bytes.replace(b'"release_run_id":1', b'"release_run_id":2')
+        with self.assertRaisesRegex(DirectReleaseHold, "publication requires reconciliation"):
+            self.pilot(provider=lambda _: self.sign(DEV, DEV_NAMESPACE, self.signed_bytes))
+        self.assert_pending()
+
+    def assert_pending(self):
+        """Confirm durable deployed state, no signature and no repeated activation."""
+        with closing(sqlite3.connect(self.database)) as db:
+            self.assertEqual(db.execute(
+                "SELECT outcome, signature FROM releases JOIN dev_publications USING (approval)"
+            ).fetchall(), [("deployed", None)])
+        with self.assertRaisesRegex(DirectReleaseHold, "publication requires reconciliation"):
+            self.pilot()
+        self.assertEqual(self.switches, [digest("b")])
+        self.assertEqual(self.requests, [])
+
+    def test_changed_container_after_probe_cannot_publish(self):
+        """Even a valid signature cannot cover a replaced service container."""
+        def replacement(_):
+            """Model an identical image restarted in a different container."""
+            self.container = "e" * 64
+            return self.sign(DEV, DEV_NAMESPACE, self.signed_bytes)
+
+        with self.assertRaisesRegex(DirectReleaseHold, "publication requires reconciliation"):
+            self.pilot(provider=replacement)
+        self.assert_pending()
+
+    def test_provider_error_is_redacted_and_preserves_the_committed_outcome(self):
+        """An ambiguous provider failure cannot trigger rollback or leak details."""
+        def fail(_):
+            """Model an unavailable independent attestation provider."""
+            raise TimeoutError("private test diagnostic")
+
+        with self.assertRaisesRegex(DirectReleaseHold, "^DEV publication requires reconciliation$"):
+            self.pilot(provider=fail)
+        self.assert_pending()
+
+    def test_corrupt_commit_stops_before_contacting_the_signer(self):
+        """Make the committed payload disagree with the in-memory probe outcome."""
+        with closing(sqlite3.connect(self.database)) as db:
+            db.executescript("""
+                CREATE TABLE dev_receipts (approval TEXT PRIMARY KEY, receipt BLOB NOT NULL);
+                CREATE TRIGGER corrupt AFTER INSERT ON dev_receipts
+                BEGIN UPDATE dev_receipts SET receipt = X'00'; END;
+            """)
+        with self.assertRaisesRegex(DirectReleaseHold, "publication requires reconciliation"):
+            self.pilot()
+        self.assert_pending()
+
+    def test_disabled_missing_and_shared_authority_are_inert(self):
+        """Reject a disabled request and unqualified authorities before mutation."""
+        with self.assertRaisesRegex(DirectReleaseHold, "disabled"):
+            self.pilot(enabled=False)
+        self.authority.assert_not_called()
+        self.keys[DEV] = self.keys[DEV_POLICY]
+        with self.assertRaisesRegex(DirectReleaseHold, "keys must differ"):
+            self.pilot()
+        self.authority.side_effect = DirectReleaseHold("no trusted keys")
+        with self.assertRaisesRegex(DirectReleaseHold, "no trusted keys"):
+            self.pilot()
+        self.assertEqual(self.calls, [])
+        self.assertFalse(self.database.exists())
+
+    def test_deleted_signature_rolls_back_publication_only(self):
+        """A successful UPDATE count alone does not prove durable publication."""
+        with closing(sqlite3.connect(self.database)) as db:
+            db.executescript("""
+                CREATE TABLE dev_publications (approval TEXT PRIMARY KEY, signature BLOB);
+                CREATE TRIGGER discard AFTER UPDATE ON dev_publications
+                BEGIN DELETE FROM dev_publications; END;
+            """)
+        with self.assertRaisesRegex(DirectReleaseHold, "publication requires reconciliation"):
+            self.pilot(provider=lambda _: self.sign(DEV, DEV_NAMESPACE, self.signed_bytes))
+        self.assert_pending()
+
+    def test_untrusted_database_and_sidecars_are_rejected_before_activation(self):
+        """Never follow a link to an alternate SQLite database or journal."""
+        for suffix in ("", "-journal", "-wal", "-shm"):
+            with self.subTest(suffix=suffix):
+                path = Path(str(self.database) + suffix)
+                path.symlink_to(self.state / "absent")
+                with self.assertRaisesRegex(DirectReleaseHold, "private release database"):
+                    self.pilot()
+                path.unlink()
+        self.database.touch()
+        os.link(self.database, self.state / "duplicate")
+        with self.assertRaisesRegex(DirectReleaseHold, "private release database"):
+            self.pilot()
+        self.assertEqual(self.switches, [])
+        self.assertEqual(self.requests, [])
+
+    def test_other_signing_purpose_is_rejected(self):
+        """Even the correct receipt key cannot substitute a DEV target signature."""
+        with self.assertRaisesRegex(DirectReleaseHold, "publication requires reconciliation"):
+            self.pilot(provider=lambda _: self.sign(DEV, DEV_APPROVAL_NAMESPACE, self.signed_bytes))
+        self.assert_pending()
+
+
+class InstalledAuthorityTests(unittest.TestCase):
+    """Check public authority parsing independently of the fake pilot install."""
+
+    def test_outer_custody_rejects_foreign_writable_or_linked_directory(self):
+        """Every ancestor must be protected, even when the leaf is private."""
+        for uid, mode in ((991, stat.S_IFDIR | 0o700), (0, stat.S_IFDIR | 0o775),
+                          (0, stat.S_IFLNK | 0o777)):
+            with self.subTest(uid=uid, mode=mode), patch.object(
+                Path, "lstat", return_value=SimpleNamespace(st_uid=uid, st_mode=mode),
+            ):
+                with self.assertRaisesRegex(DirectReleaseHold, "protected pilot directory"):
+                    admission._require_protected_directory(admission.JOURNAL.parent)
+
+    def test_authority_requires_one_exact_public_key_and_fixed_namespace(self):
+        """Use a disposable key and real files, simulating their approved owner only."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            subprocess.run(
+                ("/usr/bin/ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(root / "key")),
+                check=True, capture_output=True,
+            )
+            raw = f'{DEV} namespaces="{DEV_NAMESPACE}" '.encode() + (root / "key.pub").read_bytes()
+            path = root / "receipt-allowed-signers"
+            real_stat = os.fstat
+
+            def owner(fd):
+                """Model root ownership without changing test-system permissions."""
+                info = real_stat(fd)
+                return SimpleNamespace(
+                    st_uid=0, st_mode=info.st_mode, st_size=info.st_size, st_nlink=info.st_nlink,
+                )
+
+            def read():
+                """Exercise the production parser with fixed receipt purpose."""
+                return admission._pilot_authority(path.name, DEV, DEV_NAMESPACE)
+
+            with (
+                patch.object(admission, "TRUST", root),
+                patch.object(admission, "_require_protected_directory"),
+                patch.object(os, "fstat", side_effect=owner),
+            ):
+                path.write_bytes(raw)
+                self.assertEqual(read()[0], raw)
+                for invalid in (raw + raw, raw.replace(DEV_NAMESPACE.encode(), b"other"),
+                                raw.replace(raw.split()[3], b"AAAA"), raw[:-1]):
+                    path.write_bytes(invalid)
+                    with self.assertRaises(DirectReleaseHold):
+                        read()
+                path.write_bytes(raw)
+                path.chmod(0o666)
+                with self.assertRaises(DirectReleaseHold):
+                    read()
+                path.unlink()
+                path.symlink_to(root / "key.pub")
+                with self.assertRaises(DirectReleaseHold):
+                    read()
