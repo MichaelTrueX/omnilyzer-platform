@@ -43,6 +43,13 @@ _canonical_flag = os.environ.get("SUMLAUDE_CANONICAL_AUTH_ENABLED", "0")
 if _canonical_flag not in ("0", "1"):
     raise RuntimeError("invalid canonical identity release flag")
 CANONICAL_AUTH_ENABLED = _canonical_flag == "1"
+# Section: Independent, OFF-by-default release gate for the adult family and
+# instructor read-only app surface. This does not enable canonical auth or
+# grant any Native roles, assignments, or guardian relationships.
+_family_classroom_flag = os.environ.get("SUMLAUDE_FAMILY_CLASSROOM_BFF_ENABLED", "0")
+if _family_classroom_flag not in ("0", "1"):
+    raise RuntimeError("invalid family classroom release flag")
+FAMILY_CLASSROOM_BFF_ENABLED = _family_classroom_flag == "1"
 ALLOWED_HOSTS = [parsed.hostname]
 if CANONICAL_AUTH_ENABLED:
     ALLOWED_HOSTS.append("sumlaude.com")

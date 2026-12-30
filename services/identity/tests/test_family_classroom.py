@@ -1,0 +1,405 @@
+"""File: services/identity/tests/test_family_classroom.py
+Purpose: Exercise the genuine Django dispatcher, middleware, paired session,
+    fixed Native transport and exact family classroom login return.
+Related: identity_bff/{family_classroom,formative,views}.py,
+    config/{settings,urls}.py, test_formative_reveals.py.
+All identities and projections are synthetic; no real account or database.
+"""
+import hashlib
+import json
+import io
+import os
+import subprocess
+import sys
+import time
+from unittest import mock
+
+from cryptography.fernet import Fernet
+
+# Section: Isolated server configuration identical to existing BFF tests.
+os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings")
+os.environ.setdefault("DJANGO_SECRET_KEY", "testonly_" + "x" * 60)
+os.environ.setdefault("TOKEN_FERNET_KEY", Fernet.generate_key().decode())
+os.environ.setdefault("PRODUCT_ORIGIN", "https://app.sumlaude.com")
+os.environ.setdefault("OIDC_ISSUER", "https://login.omnilyzer.ai/realms/main")
+os.environ.setdefault("OIDC_CLIENT_ID", "sumlaude-confidential")
+os.environ.setdefault("OIDC_CLIENT_SECRET", "test-client-secret")
+os.environ.setdefault("SUMLAUDE_ISSUER_DSN", "postgresql://unreachable")
+os.environ.setdefault("IDENTITY_PG_DATABASE", "identity_disposable")
+os.environ.setdefault("IDENTITY_PG_USER", "identity_qa")
+os.environ.setdefault("IDENTITY_PG_PASSWORD", "test-password")
+os.environ.setdefault("IDENTITY_PG_HOST", "127.0.0.1")
+
+import django
+django.setup()
+
+from django.conf import settings
+from django.test import Client, SimpleTestCase, override_settings
+from identity_bff import formative, issuer, oidc
+
+APP = "https://app.sumlaude.com"
+PUBLIC = "https://sumlaude.com"
+FAMILY = "/family-classroom/"
+CHILDREN = "/api/valoria/family/children"
+PROGRESS = CHILDREN + "/123/progress"
+OFFERINGS = "/api/valoria/instructor/offerings"
+UUID = "11111111-1111-4111-8111-111111111111"
+SUMMARY = OFFERINGS + "/" + UUID + "/native-summary"
+COOKIE = "c" * 64
+DIGEST = hashlib.sha256(COOKIE.encode("ascii")).hexdigest()
+ITEM = {
+    "offeringId": UUID, "offeringName": "Synthetic offering",
+    "cohortName": "Synthetic cohort", "programmeName": "Synthetic programme",
+    "courseName": "Synthetic course",
+}
+REAL_FORWARD = formative._forward_native_get
+PAYLOADS = {
+    CHILDREN: {"children": [{"childUserId": 123}]},
+    # Native and UI own the evolving progress and summary projection schema.
+    PROGRESS: {"childUserId": 123, "programmes": []},
+    OFFERINGS: {"offerings": [ITEM]},
+    SUMMARY: {"learners": 1, "officialGrades": False},
+}
+
+
+@override_settings(
+    SESSION_ENGINE="django.contrib.sessions.backends.cache",
+    CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}},
+    REQUIRE_GTM_ADULT_CHOICE=True, GUARDIAN_EMAIL_ENABLED=False,
+    CANONICAL_AUTH_ENABLED=True, FAMILY_CLASSROOM_BFF_ENABLED=True,
+    ALLOWED_HOSTS=["app.sumlaude.com", "sumlaude.com"],
+)
+class FamilyReadTests(SimpleTestCase):
+    """Exercise every exact route with a trusted session and transport mock."""
+
+    def setUp(self):
+        self.client = Client(enforce_csrf_checks=True, HTTP_HOST="app.sumlaude.com")
+        patch = mock.patch.object(formative, "_forward_native_get")
+        self.native = patch.start()
+        self.addCleanup(patch.stop)
+        self.native.side_effect = lambda path, cookie: (
+            200, PAYLOADS[path], "application/json")
+
+    def authenticate(self, *, age="adult", origin=APP, **overrides):
+        """Create a synthetic server-held identity bound to one opaque cookie."""
+        session = self.client.session
+        now = int(time.time())
+        session.update({
+            "principal": {"issuer": settings.OIDC_ISSUER, "sub": "synthetic-adult"},
+            "sealed_tokens": "synthetic-sealed",
+            "absolute_deadline": now + 300, "last_seen": now,
+            "age_choice": age, "session_origin": origin, "s03_digest": DIGEST,
+        })
+        session.update(overrides)
+        session.save()
+        self.client.cookies["__Host-sumlaude_session"] = COOKIE
+
+    def get(self, path, **headers):
+        """Use the genuine exact-origin middleware and HTTPS app request."""
+        return self.client.get(path, secure=True, **headers)
+
+    def assert_private(self, response):
+        """Require the existing non-cacheable, non-cross-origin JSON boundary."""
+        self.assertIn("private", response["Cache-Control"])
+        self.assertIn("no-store", response["Cache-Control"])
+        self.assertIn("Cookie", response["Vary"])
+        self.assertEqual(response["X-Content-Type-Options"], "nosniff")
+        self.assertEqual(response["Cross-Origin-Resource-Policy"], "same-origin")
+        self.assertEqual(response["Content-Type"], "application/json")
+        self.assertNotIn("__Host-sumlaude_session", response.cookies)
+
+    def deny_all(self, status):
+        """None of the four paths should reach Native on a failed admission."""
+        for path in PAYLOADS:
+            with self.subTest(path=path):
+                response = self.get(path)
+                self.assertEqual(response.status_code, status)
+                self.assert_private(response)
+        self.native.assert_not_called()
+
+    def test_four_authenticated_exact_reads(self):
+        """The only forwarded claim is a validated path and the paired cookie."""
+        self.authenticate()
+        for path, payload in PAYLOADS.items():
+            with self.subTest(path=path):
+                result = self.get(path, HTTP_AUTHORIZATION="Bearer forged",
+                                  HTTP_X_CSRF_TOKEN="forged", HTTP_ORIGIN="https://attacker.invalid")
+                self.assertEqual(result.status_code, 200)
+                self.assertEqual(result.json(), payload)
+                self.assert_private(result)
+                self.native.assert_called_with(path, COOKIE)
+        self.assertEqual(self.native.call_count, 4)
+
+    def test_anonymous_product_only_identity_only_and_swapped_cookie(self):
+        """Neither cookie alone nor unrelated paired credentials authorizes a read."""
+        self.deny_all(401)
+        self.client.cookies["__Host-sumlaude_session"] = COOKIE
+        self.deny_all(401)
+        self.authenticate()
+        del self.client.cookies["__Host-sumlaude_session"]
+        self.deny_all(401)
+        self.client.cookies["__Host-sumlaude_session"] = "a" * 64
+        self.deny_all(401)
+
+    def test_stale_idle_and_absolute_session(self):
+        """Expired identities cannot disclose family or offering projections."""
+        self.authenticate(absolute_deadline=int(time.time()) - 1)
+        self.deny_all(401)
+        self.authenticate(last_seen=int(time.time()) - settings.IDENTITY_IDLE_SECONDS - 1)
+        self.deny_all(401)
+
+    def test_pending_and_guardian_child_age_states(self):
+        """Even a guardian-consented child session never reaches adult reads."""
+        self.authenticate(age="pending")
+        self.deny_all(401)
+        with override_settings(GUARDIAN_EMAIL_ENABLED=True):
+            self.authenticate(age="guardian")
+            self.deny_all(401)
+
+    @override_settings(FAMILY_CLASSROOM_BFF_ENABLED=False)
+    def test_disabled_flag_even_for_active_adult(self):
+        """OFF is the explicit release default; no Native request occurs."""
+        self.authenticate()
+        self.deny_all(404)
+
+    def test_canonical_and_wrong_origin_denied(self):
+        """No sibling public host can use the adult classroom bridge."""
+        self.authenticate(origin=PUBLIC)
+        for path in PAYLOADS:
+            response = self.get(path, HTTP_HOST="sumlaude.com")
+            self.assertEqual(response.status_code, 404)
+            self.assert_private(response)
+        self.authenticate()
+        for host in ("app.sumlaude.com:443", "unapproved.example"):
+            self.assertEqual(self.get(CHILDREN, HTTP_HOST=host).status_code, 400)
+        self.native.assert_not_called()
+
+    def test_reject_query_methods_and_noncanonical_ids(self):
+        """No mutation, arbitrary selector/query, alternate path or HEAD."""
+        self.authenticate()
+        csrf = self.get("/auth/csrf").json()["csrf_token"]
+        for path in PAYLOADS:
+            with self.subTest(path=path):
+                queried = self.get(path + "?childUserId=123")
+                self.assertEqual(queried.status_code, 400)
+                self.assert_private(queried)
+                for response in (
+                    self.client.head(path, secure=True),
+                    self.client.options(path, secure=True),
+                    self.client.post(path, secure=True, HTTP_ORIGIN=APP,
+                                     HTTP_X_CSRFTOKEN=csrf),
+                ):
+                    self.assertEqual(response.status_code, 405)
+                    self.assertEqual(response["Allow"], "GET")
+                    self.assert_private(response)
+        for path in (
+            CHILDREN + "/0/progress",
+            CHILDREN + "/01/progress",
+            CHILDREN + "/2147483648/progress",
+            CHILDREN + "/10000000000/progress",
+            CHILDREN + "/-1/progress",
+            CHILDREN + "/1/progress/",
+            OFFERINGS + "/unknown/native-summary",
+            OFFERINGS + "/" + UUID + "/native-summary/",
+            OFFERINGS + "/" + UUID + "/roster",
+            CHILDREN + "/123",
+        ):
+            self.assertEqual(self.get(path).status_code, 404, path)
+        self.native.assert_not_called()
+
+    def test_offering_list_exact_contract_and_empty(self):
+        """Return an empty list or the exact five-field bounded unique labels."""
+        self.authenticate()
+        self.native.side_effect = None
+        self.native.return_value = (200, {"offerings": []}, "application/json")
+        self.assertEqual(self.get(OFFERINGS).json(), {"offerings": []})
+        for bad in (
+            {"offerings": [dict(ITEM, learnerEmail="synthetic@example.invalid")]},
+            {"offerings": [dict(ITEM, offeringId="invalid")]},
+            {"offerings": [dict(ITEM, offeringName="")]},
+            {"offerings": [dict(ITEM, courseName="x"*201)]},
+            {"offerings": [dict(ITEM, cohortName=42)]},
+            {"offerings": [ITEM, ITEM]},
+            {"offerings": [ITEM]*101},
+            {"offerings": [], "secret": "not allowed"},
+        ):
+            with self.subTest(payload=bad):
+                self.native.return_value = (200, bad, "application/json")
+                response = self.get(OFFERINGS)
+                self.assertEqual(response.status_code, 503)
+                self.assert_private(response)
+                self.assertEqual(response.json(), {"error": "classroom unavailable"})
+
+    def test_native_denial_errors_and_object_boundary(self):
+        """Do not reflect untrusted error messages, non-JSON or non-object JSON."""
+        self.authenticate()
+        self.native.side_effect = None
+        for status in (400, 401, 403, 404, 409, 422):
+            self.native.return_value = (
+                status, {"error": "unreviewed upstream internals"}, "application/json")
+            response = self.get(PROGRESS)
+            self.assertEqual(response.status_code, status)
+            self.assert_private(response)
+            self.assertEqual(response.json(), {"error": "classroom unavailable"})
+        for result in (None, (302, {}, "application/json"), (200, {}, "text/html"),
+                       (200, [], "application/json"),
+                       (200, {"amount": float("nan")}, "application/json")):
+            self.native.return_value = result
+            response = self.get(SUMMARY)
+            self.assertEqual(response.status_code, 503)
+            self.assert_private(response)
+
+    def test_transport_is_fixed_cookie_only_bounded_json(self):
+        """Exercise the real shared Native fixed-loopback transport, not a proxy."""
+        self.authenticate()
+        self.native.side_effect = REAL_FORWARD
+        # Fake the HTTP connection itself, preserving the shared transport's
+        # genuine destination, header, response media and byte-limit logic.
+        with mock.patch.object(formative.http.client, "HTTPConnection") as connection_class:
+            connection = connection_class.return_value
+            upstream = connection.getresponse.return_value
+            upstream.status = 200
+            upstream.getheader.return_value = "application/json; charset=utf-8"
+            body = json.dumps(PAYLOADS[CHILDREN]).encode()
+            upstream.read.side_effect = io.BytesIO(body).read
+            response = self.get(CHILDREN, HTTP_AUTHORIZATION="Bearer forged",
+                                HTTP_X_CSRF_TOKEN="forged",
+                                HTTP_X_FORWARDED_HOST="attacker.invalid")
+            self.assertEqual(response.status_code, 200)
+            self.assert_private(response)
+            connection_class.assert_called_once_with("127.0.0.1", 18741, timeout=6)
+            connection.request.assert_called_once_with("GET", CHILDREN, headers={
+                "Host": "app.sumlaude.com", "X-Forwarded-Proto": "https",
+                "Cookie": "__Host-sumlaude_session=" + COOKIE,
+                "Accept": "application/json",
+            })
+            upstream.read.assert_called_once_with(formative._RESPONSE_LIMIT + 1)
+            connection.close.assert_called_once()
+            upstream.read.side_effect = io.BytesIO(
+                b"x" * (formative._RESPONSE_LIMIT + 1)).read
+            oversized = self.get(CHILDREN)
+            self.assertEqual(oversized.status_code, 503)
+            self.assert_private(oversized)
+
+
+
+@override_settings(
+    SESSION_ENGINE="django.contrib.sessions.backends.cache",
+    CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}},
+    REQUIRE_GTM_ADULT_CHOICE=True, GUARDIAN_EMAIL_ENABLED=False,
+    CANONICAL_AUTH_ENABLED=True, FAMILY_CLASSROOM_BFF_ENABLED=True,
+    ALLOWED_HOSTS=["app.sumlaude.com", "sumlaude.com"],
+)
+class FamilyLoginTests(SimpleTestCase):
+    """Verify the fixed app return over both existing OIDC callback outcomes."""
+
+    def setUp(self):
+        self.client = Client(enforce_csrf_checks=True, HTTP_HOST="app.sumlaude.com")
+        tokens = {"access_token": "opaque-access", "id_token": "signed-id",
+                  "refresh_token": "opaque-refresh", "expires_in": 300}
+        principal = {"issuer": settings.OIDC_ISSUER, "sub": "synthetic-adult"}
+        patches = (
+            mock.patch.object(oidc, "authorize", return_value="https://login.omnilyzer.ai/auth"),
+            mock.patch.object(oidc, "exchange", return_value=tokens),
+            mock.patch.object(oidc, "verify_id", return_value=principal),
+            mock.patch.object(oidc, "refresh", return_value=tokens),
+            mock.patch.object(issuer, "issue", return_value=(COOKIE, DIGEST)),
+            mock.patch.object(issuer, "revoke", return_value=True),
+        )
+        self.mocks = [patch.start() for patch in patches]
+        for patch in reversed(patches):
+            self.addCleanup(patch.stop)
+
+    def begin(self, target="/auth/login", *, host="app.sumlaude.com"):
+        """Begin the real signed login transaction and recover its state."""
+        self.assertEqual(self.client.get(target, secure=True, HTTP_HOST=host).status_code, 302)
+        return self.client.session["transaction"]["state"]
+
+    def finish(self, state, *, host="app.sumlaude.com"):
+        """Complete the synthetic OIDC callback without external activity."""
+        return self.client.get("/auth/callback?state=" + state + "&code=synthetic",
+                               secure=True, HTTP_HOST=host)
+
+    def test_family_pending_then_adult(self):
+        """Return to exact family app before age selection; retain CSRF admission."""
+        state = self.begin("/auth/login?next=" + FAMILY)
+        callback = self.finish(state)
+        self.assertEqual(callback["Location"], FAMILY)
+        self.assertNotIn("s03_digest", self.client.session)
+        self.assertEqual(self.mocks[4].call_count, 0)
+        self.assertEqual(self.client.get(CHILDREN, secure=True).status_code, 401)
+        csrf = self.client.get("/auth/csrf", secure=True).json()["csrf_token"]
+        result = self.client.post("/auth/age-choice", secure=True,
+            content_type="application/json", data=json.dumps({"ageBand": "adult"}),
+            HTTP_ORIGIN=APP, HTTP_X_CSRFTOKEN=csrf)
+        self.assertEqual(result.json()["productAuthorized"], "check-S03")
+        self.assertTrue(result.json()["csrfResetRequired"])
+        with mock.patch.object(formative, "_forward_native_get",
+                               return_value=(200, {"children": []}, "application/json")):
+            self.assertEqual(self.client.get(CHILDREN, secure=True).status_code, 200)
+
+    @override_settings(REQUIRE_GTM_ADULT_CHOICE=False)
+    def test_family_immediate_callback(self):
+        """Existing immediate admission also returns only to the fixed app path."""
+        callback = self.finish(self.begin("/auth/login?next=" + FAMILY))
+        self.assertEqual(callback["Location"], FAMILY)
+        self.assertEqual(callback.cookies["__Host-sumlaude_session"].value, COOKIE)
+
+    def test_wrong_or_missing_next_preserves_app_default(self):
+        """No arbitrary, duplicate, external or almost-equal return targets."""
+        for target in ("/auth/login", "/auth/login?next=/family-classroom",
+                       "/auth/login?next=//attacker.invalid/",
+                       "/auth/login?next=/family-classroom/%3Fanything",
+                       "/auth/login?next=/family-classroom/&next=/family-classroom/"):
+            with self.subTest(target=target):
+                self.assertEqual(self.finish(self.begin(target))["Location"],
+                                 "/professional/gtm-001")
+
+    @override_settings(REQUIRE_GTM_ADULT_CHOICE=False)
+    def test_default_immediate_app_return(self):
+        """The old default immediate app return remains /start."""
+        self.assertEqual(self.finish(self.begin())["Location"], "/start")
+
+    def test_disabled_flag_and_revoked_flag_during_login(self):
+        """A flag disabled before callback cannot unlock the family return."""
+        with override_settings(FAMILY_CLASSROOM_BFF_ENABLED=False):
+            self.assertEqual(self.finish(self.begin("/auth/login?next=" + FAMILY))["Location"],
+                             "/professional/gtm-001")
+        state = self.begin("/auth/login?next=" + FAMILY)
+        with override_settings(FAMILY_CLASSROOM_BFF_ENABLED=False):
+            self.assertEqual(self.finish(state)["Location"], "/professional/gtm-001")
+
+    def test_canonical_paths_unchanged_and_cross_host_callback_denied(self):
+        """Public login cannot choose family; approved public lessons still work."""
+        host = "sumlaude.com"
+        for requested, expected in (
+            (FAMILY, "/learn/"),
+            ("/learn/math/square-root-function/", "/learn/math/square-root-function/"),
+            ("/learn/science/why-earth-supports-life/", "/learn/science/why-earth-supports-life/"),
+        ):
+            state = self.begin("/auth/login?next=" + requested, host=host)
+            self.assertEqual(self.finish(state, host=host)["Location"], expected)
+        state = self.begin("/auth/login?next=" + FAMILY)
+        before = self.mocks[1].call_count
+        self.assertEqual(self.finish(state, host=host).status_code, 400)
+        self.assertEqual(self.mocks[1].call_count, before)
+
+
+class FamilyReleaseFlagTests(SimpleTestCase):
+    """Check fail-closed process startup configuration independent of overrides."""
+
+    def test_default_off_explicit_on_and_invalid_fail_closed(self):
+        env = os.environ.copy()
+        env.pop("SUMLAUDE_FAMILY_CLASSROOM_BFF_ENABLED", None)
+        script = "from config.settings import FAMILY_CLASSROOM_BFF_ENABLED as f; print(f)"
+        for value, expected in ((None, "False"), ("0", "False"), ("1", "True")):
+            if value is not None:
+                env["SUMLAUDE_FAMILY_CLASSROOM_BFF_ENABLED"] = value
+            result = subprocess.run([sys.executable, "-c", script], env=env,
+                                    capture_output=True, text=True, check=True)
+            self.assertEqual(result.stdout.strip(), expected)
+        env["SUMLAUDE_FAMILY_CLASSROOM_BFF_ENABLED"] = "true"
+        result = subprocess.run([sys.executable, "-c", script], env=env,
+                                capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("invalid family classroom release flag", result.stderr)

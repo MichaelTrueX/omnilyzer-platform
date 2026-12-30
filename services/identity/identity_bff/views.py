@@ -1,6 +1,7 @@
 """File: services/identity/identity_bff/views.py
 Purpose: Product-origin confidential OIDC BFF routes with non-cacheable auth
     responses. S03 retains sole authority for private learner API admission.
+    Flag-gated app-only family classroom return extends the exact allowlist.
 Related: services/identity/config/{settings,urls}.py,
     services/identity/identity_bff/{oidc,issuer}.py,
     services/identity/tests/test_identity.py.
@@ -34,6 +35,7 @@ _PUBLIC_RETURN_PATHS = frozenset((
     "/learn/math/square-root-function/",
     "/learn/science/why-earth-supports-life/",
 ))
+_FAMILY_RETURN_PATH = "/family-classroom/"
 
 
 def _exact_origin(request):
@@ -76,11 +78,28 @@ class ExactOriginMiddleware:
 
 
 def _signed_return_path(request):
-    """Restrict public post-login navigation to two real SEO lesson paths."""
+    """Allow only fixed public paths or the enabled app-only family return."""
     if request.sumlaude_origin != settings.CANONICAL_ORIGIN:
+        if (request.sumlaude_origin == settings.PRODUCT_ORIGIN
+                and settings.FAMILY_CLASSROOM_BFF_ENABLED
+                and request.GET.getlist("next") == [_FAMILY_RETURN_PATH]):
+            return _FAMILY_RETURN_PATH
         return "/professional/gtm-001"
     candidate = request.GET.get("next", "")
     return candidate if candidate in _PUBLIC_RETURN_PATHS else "/learn/"
+
+
+def _callback_return_path(transaction, bound_origin, *, age_pending):
+    """Recheck the origin and active flag at callback, retaining old defaults."""
+    if bound_origin == settings.CANONICAL_ORIGIN:
+        default = "/professional/gtm-001" if age_pending else "/learn/"
+        candidate = transaction.get("return_path", default)
+        return candidate if candidate in _PUBLIC_RETURN_PATHS or candidate == "/learn/" else default
+    if (bound_origin == settings.PRODUCT_ORIGIN
+            and settings.FAMILY_CLASSROOM_BFF_ENABLED
+            and transaction.get("return_path") == _FAMILY_RETURN_PATH):
+        return _FAMILY_RETURN_PATH
+    return "/professional/gtm-001" if age_pending else "/start"
 
 
 def _product_cookie(response, cookie):
@@ -247,7 +266,7 @@ def callback(request):
             # Django session key. A pre-login CSRF token must no longer work.
             rotate_token(request)
             return _clear_product_cookie(HttpResponseRedirect(
-                transaction.get("return_path", "/professional/gtm-001")))
+                _callback_return_path(transaction, bound_origin, age_pending=True)))
         product_cookie, digest = issuer.issue(principal)
     except (issuer.AdmissionError, oidc.IdentityError, KeyError, TypeError, ValueError):
         return _fail(403)
@@ -264,8 +283,7 @@ def callback(request):
         return _unpaired_session_response()
     # Invalidate tokens issued before the signed OIDC principal was admitted.
     rotate_token(request)
-    target = (transaction.get("return_path", "/learn/")
-              if bound_origin == settings.CANONICAL_ORIGIN else "/start")
+    target = _callback_return_path(transaction, bound_origin, age_pending=False)
     return _product_cookie(HttpResponseRedirect(target), product_cookie)
 
 
