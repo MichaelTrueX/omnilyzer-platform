@@ -311,6 +311,14 @@ def _release_locked(
             )
             if changed.rowcount != 1:
                 raise DirectReleaseHold("release completion lost its journal binding")
+            # A missing or prefilled marker must leave the consumed operation
+            # in progress. A later attempt must never skip reconciliation.
+            if receipt is not None and publish is not None:
+                pending = journal.execute(
+                    "SELECT signature FROM dev_publications WHERE approval = ?", (approval_id,),
+                ).fetchmany(2)
+                if pending != [(None,)]:
+                    raise DirectReleaseHold("release completion lost its pending publication")
         # SQLite commits both outcome and receipt or neither. No bytes escape
         # the transaction before that durable completion succeeds.
         signature = None

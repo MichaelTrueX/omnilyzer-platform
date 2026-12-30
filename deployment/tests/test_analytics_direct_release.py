@@ -732,6 +732,24 @@ class PilotPublicationTests(_DevPilotCase):
         self.assertEqual(self.calls, [])
         self.assertFalse(self.database.exists())
 
+    def test_deleted_pending_marker_cannot_complete_or_chain_another_release(self):
+        """An interrupted first commit must retain the consumed in-progress row."""
+        with closing(sqlite3.connect(self.database)) as db:
+            db.executescript("""
+                CREATE TABLE dev_publications (approval TEXT PRIMARY KEY, signature BLOB);
+                CREATE TRIGGER discard AFTER INSERT ON dev_publications
+                BEGIN DELETE FROM dev_publications; END;
+            """)
+        with self.assertRaisesRegex(DirectReleaseHold, "lost its pending publication"):
+            self.pilot()
+        with closing(sqlite3.connect(self.database)) as db:
+            self.assertEqual(db.execute("SELECT outcome FROM releases").fetchall(), [("in_progress",)])
+            self.assertEqual(db.execute("SELECT count(*) FROM dev_receipts").fetchone(), (0,))
+        with self.assertRaisesRegex(DirectReleaseHold, "interrupted release"):
+            self.release(digest("c"), digest("b"), 2)
+        self.assertEqual(self.switches, [digest("b")])
+        self.assertEqual(self.requests, [])
+
     def test_deleted_signature_rolls_back_publication_only(self):
         """A successful UPDATE count alone does not prove durable publication."""
         with closing(sqlite3.connect(self.database)) as db:
