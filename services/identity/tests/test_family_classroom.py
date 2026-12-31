@@ -134,6 +134,52 @@ class FamilyReadTests(SimpleTestCase):
                 self.native.assert_called_with(path, COOKIE)
         self.assertEqual(self.native.call_count, len(PAYLOADS))
 
+    def test_assignment_history_disabled_by_default(self):
+        """Neither new exact endpoint reaches Native before qualification."""
+        self.authenticate()
+        for path in (CHILDREN + "/123/assignments", OFFERINGS + "/" + UUID + "/assignments"):
+            result = self.get(path)
+            self.assertEqual(result.status_code, 404)
+            self.assertEqual(result.json(), {"code": "SUM_ASSIGNMENT_HISTORY_DISABLED"})
+            self.assert_private(result)
+        self.native.assert_not_called()
+
+    @override_settings(FAMILY_ASSIGNMENT_HISTORY_BFF_ENABLED=True)
+    def test_assignment_history_private_read_only_contract(self):
+        """Both scopes are exact, non-cacheable and cannot grant write capability."""
+        self.authenticate()
+        for path, scope in (
+            (CHILDREN + "/123/assignments", {"kind": "guardian", "childUserId": 123}),
+            (OFFERINGS + "/" + UUID + "/assignments", {"kind": "instructor", "offeringId": UUID}),
+        ):
+            row = {"assignmentId": UUID, "authorityId": UUID, "learnerUserId": 123,
+                   "courseLabel": "Synthetic course", "lessonId": "square-root-function",
+                   "lessonTitle": "Square root function", "dueOn": "2027-01-04",
+                   "status": "active", "canCancel": False}
+            payload = {"scope": scope, "source": "native-noncredit-formative-assignment",
+                       "officialGrades": False, "options": [], "assignments": [row]}
+            self.native.side_effect = None
+            self.native.return_value = (200, payload, "application/json")
+            result = self.get(path)
+            self.assertEqual(result.status_code, 200)
+            self.assertEqual(result.json(), payload)
+            self.assert_private(result)
+            self.native.assert_called_with(path, COOKIE)
+            self.native.reset_mock()
+            for bad in ({**payload, "options": [row]},
+                        {**payload, "scope": {"kind": "guardian", "childUserId": 456}},
+                        {**payload, "assignments": [{**row, "canCancel": True}]},
+                        {**payload, "assignments": [{**row, "privateSource": UUID}]},
+                        {**payload, "assignments": [{**row, "dueOn": "2027-02-30"}]},
+                        {**payload, "assignments": [row, row]}):
+                self.native.return_value = (200, bad, "application/json")
+                self.assertEqual(self.get(path).status_code, 503)
+            self.native.reset_mock()
+            self.assertEqual(self.get(path + "?other=1").status_code, 400)
+            self.native.assert_not_called()
+            self.assertIn(self.client.post(path, secure=True).status_code, (403, 405))
+            self.native.assert_not_called()
+
     def test_anonymous_product_only_identity_only_and_swapped_cookie(self):
         """Neither cookie alone nor unrelated paired credentials authorizes a read."""
         self.deny_all(401)

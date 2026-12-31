@@ -8,6 +8,7 @@ No new token, cookie, role, write, generic proxy or canonical public route.
 """
 import json
 import re
+from datetime import date
 
 from django.conf import settings
 
@@ -51,6 +52,52 @@ def _valid_offerings(payload):
                for field in _OFFERING_FIELDS - {"offeringId"}):
             return False
         seen.add(offering_id)
+    return True
+
+
+def _valid_assignment_history(payload, kind, resource):
+    """Allow only bounded public read-only rows, bound to the requested view."""
+    if set(payload) != {"scope", "source", "officialGrades", "options", "assignments"}:
+        return False
+    if (not isinstance(payload["scope"], dict)
+            or (kind == "guardian" and type(payload["scope"].get("childUserId")) is not int)
+            or payload["scope"] != ({"kind": kind, "childUserId": resource} if kind == "guardian"
+                            else {"kind": kind, "offeringId": resource})
+            or payload["source"] != "native-noncredit-formative-assignment"
+            or payload["officialGrades"] is not False or payload["options"] != []
+            or not isinstance(payload["assignments"], list) or len(payload["assignments"]) > 200):
+        return False
+    seen = set()
+    identities = {}
+    lessons = {"square-root-function": "Square root function",
+               "why-earth-supports-life": "Why Earth supports life"}
+    for row in payload["assignments"]:
+        if not isinstance(row, dict) or set(row) != {
+            "assignmentId", "authorityId", "learnerUserId", "courseLabel", "lessonId",
+            "lessonTitle", "dueOn", "status", "canCancel"
+        }:
+            return False
+        if any(not isinstance(row[k], str) or not _UUID.fullmatch(row[k])
+               for k in ("assignmentId", "authorityId")):
+            return False
+        learner = row["learnerUserId"]
+        label = row["courseLabel"]
+        if (type(learner) is not int or not 0 < learner <= _MAX_CHILD_ID
+                or (kind == "guardian" and learner != resource)
+                or not isinstance(label, str) or label.strip() != label or not 0 < len(label) <= 200
+                or not isinstance(row["lessonId"], str)
+                or row["lessonId"] not in lessons or row["lessonTitle"] != lessons[row["lessonId"]]
+                or row["status"] not in ("active", "cancelled") or row["canCancel"] is not False):
+            return False
+        due = row["dueOn"]
+        if not isinstance(due, str) or date.fromisoformat(due).isoformat() != due:
+            return False
+        identity = (learner, label)
+        if (row["assignmentId"] in seen
+                or identities.get(row["authorityId"], identity) != identity):
+            return False
+        seen.add(row["assignmentId"])
+        identities[row["authorityId"]] = identity
     return True
 
 
@@ -134,3 +181,32 @@ def instructor_calendar(request, offering_id):
     if not _UUID.fullmatch(selected):
         return _deny(404)
     return _read(request, _OFFERINGS + "/" + selected + "/calendar")
+
+
+def _history_disabled(request):
+    """Distinguish flag-off from upstream authorization or missing resources."""
+    if getattr(request, "sumlaude_origin", None) != settings.PRODUCT_ORIGIN:
+        return _deny(404)
+    return formative._private_get_response(
+        (404, {"code": "SUM_ASSIGNMENT_HISTORY_DISABLED"}, "application/json"))
+
+
+def guardian_assignment_history(request, child_id):
+    """Read-only history on an explicitly enabled, exact guardian resource."""
+    if not _CHILD_ID.fullmatch(child_id) or int(child_id) > _MAX_CHILD_ID:
+        return _deny(404)
+    if not getattr(settings, "FAMILY_ASSIGNMENT_HISTORY_BFF_ENABLED", False):
+        return _history_disabled(request)
+    return _read(request, _CHILDREN + "/" + child_id + "/assignments",
+                 validate=lambda data: _valid_assignment_history(data, "guardian", int(child_id)))
+
+
+def instructor_assignment_history(request, offering_id):
+    """Read-only history for the instructor's selected Native offering."""
+    selected = str(offering_id)
+    if not _UUID.fullmatch(selected):
+        return _deny(404)
+    if not getattr(settings, "FAMILY_ASSIGNMENT_HISTORY_BFF_ENABLED", False):
+        return _history_disabled(request)
+    return _read(request, _OFFERINGS + "/" + selected + "/assignments",
+                 validate=lambda data: _valid_assignment_history(data, "instructor", selected))

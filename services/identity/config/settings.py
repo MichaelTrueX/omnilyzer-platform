@@ -50,6 +50,11 @@ _family_classroom_flag = os.environ.get("SUMLAUDE_FAMILY_CLASSROOM_BFF_ENABLED",
 if _family_classroom_flag not in ("0", "1"):
     raise RuntimeError("invalid family classroom release flag")
 FAMILY_CLASSROOM_BFF_ENABLED = _family_classroom_flag == "1"
+# Read-only assignment history requires an independently qualified Native and BFF.
+_assignment_history_flag = os.environ.get("SUMLAUDE_ASSIGNMENT_HISTORY_BFF_ENABLED", "0")
+if _assignment_history_flag not in ("0", "1"):
+    raise RuntimeError("invalid assignment history release flag")
+FAMILY_ASSIGNMENT_HISTORY_BFF_ENABLED = _assignment_history_flag == "1"
 ALLOWED_HOSTS = [parsed.hostname]
 if CANONICAL_AUTH_ENABLED:
     ALLOWED_HOSTS.append("sumlaude.com")
