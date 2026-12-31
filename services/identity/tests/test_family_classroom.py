@@ -45,6 +45,8 @@ PROGRESS = CHILDREN + "/123/progress"
 OFFERINGS = "/api/valoria/instructor/offerings"
 UUID = "11111111-1111-4111-8111-111111111111"
 SUMMARY = OFFERINGS + "/" + UUID + "/native-summary"
+CHILD_CALENDAR = CHILDREN + "/123/calendar"
+INSTRUCTOR_CALENDAR = OFFERINGS + "/" + UUID + "/calendar"
 COOKIE = "c" * 64
 DIGEST = hashlib.sha256(COOKIE.encode("ascii")).hexdigest()
 ITEM = {
@@ -59,6 +61,8 @@ PAYLOADS = {
     PROGRESS: {"childUserId": 123, "programmes": []},
     OFFERINGS: {"offerings": [ITEM]},
     SUMMARY: {"learners": 1, "officialGrades": False},
+    CHILD_CALENDAR: {"childUserId": 123, "calendars": []},
+    INSTRUCTOR_CALENDAR: {"offeringId": UUID, "calendars": []},
 }
 
 
@@ -109,7 +113,7 @@ class FamilyReadTests(SimpleTestCase):
         self.assertNotIn("__Host-sumlaude_session", response.cookies)
 
     def deny_all(self, status):
-        """None of the four paths should reach Native on a failed admission."""
+        """None of the six paths should reach Native on a failed admission."""
         for path in PAYLOADS:
             with self.subTest(path=path):
                 response = self.get(path)
@@ -117,7 +121,7 @@ class FamilyReadTests(SimpleTestCase):
                 self.assert_private(response)
         self.native.assert_not_called()
 
-    def test_four_authenticated_exact_reads(self):
+    def test_six_authenticated_exact_reads(self):
         """The only forwarded claim is a validated path and the paired cookie."""
         self.authenticate()
         for path, payload in PAYLOADS.items():
@@ -128,7 +132,7 @@ class FamilyReadTests(SimpleTestCase):
                 self.assertEqual(result.json(), payload)
                 self.assert_private(result)
                 self.native.assert_called_with(path, COOKIE)
-        self.assertEqual(self.native.call_count, 4)
+        self.assertEqual(self.native.call_count, len(PAYLOADS))
 
     def test_anonymous_product_only_identity_only_and_swapped_cookie(self):
         """Neither cookie alone nor unrelated paired credentials authorizes a read."""
@@ -203,6 +207,12 @@ class FamilyReadTests(SimpleTestCase):
             OFFERINGS + "/" + UUID + "/native-summary/",
             OFFERINGS + "/" + UUID + "/roster",
             CHILDREN + "/123",
+            CHILDREN + "/0/calendar",
+            CHILDREN + "/01/calendar",
+            CHILDREN + "/2147483648/calendar",
+            CHILDREN + "/123/calendar/",
+            OFFERINGS + "/unknown/calendar",
+            OFFERINGS + "/" + UUID + "/calendar/",
         ):
             self.assertEqual(self.get(path).status_code, 404, path)
         self.native.assert_not_called()

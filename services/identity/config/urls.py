@@ -30,9 +30,13 @@ urlpatterns = [
     path("api/valoria/family/children", family_classroom.guardian_children),
     re_path(r"^api/valoria/family/children/(?P<child_id>[1-9][0-9]{0,9})/progress\Z",
             family_classroom.guardian_progress),
+    re_path(r"^api/valoria/family/children/(?P<child_id>[1-9][0-9]{0,9})/calendar\Z",
+            family_classroom.guardian_calendar),
     path("api/valoria/instructor/offerings", family_classroom.instructor_offerings),
     path("api/valoria/instructor/offerings/<uuid:offering_id>/native-summary",
          family_classroom.instructor_summary),
+    path("api/valoria/instructor/offerings/<uuid:offering_id>/calendar",
+         family_classroom.instructor_calendar),
     # Math/Science progress is routed here by the exact NGINX override, never directly to Native.
     path("api/valoria/learning/courses/<uuid:course_id>/formative/<slug:lesson_id>/progress",
          formative.formative_progress),

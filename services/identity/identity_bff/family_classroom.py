@@ -1,5 +1,5 @@
 """File: services/identity/identity_bff/family_classroom.py
-Purpose: Four read-only adult family/classroom paths using the existing
+Purpose: Read-only adult family/classroom paths using the existing
     confidential identity and Native session pair. Native exclusively decides
     guardian linkage, instructor assignment and permissible projections.
 Related: config/{settings,urls}.py, identity_bff/{formative,views}.py,
@@ -119,3 +119,18 @@ def instructor_summary(request, offering_id):
     if not _UUID.fullmatch(selected):
         return _deny(404)
     return _read(request, _OFFERINGS + "/" + selected + "/native-summary")
+
+
+def guardian_calendar(request, child_id):
+    """Read an individually granted child's pinned calendar through Native."""
+    if not _CHILD_ID.fullmatch(child_id) or int(child_id) > _MAX_CHILD_ID:
+        return _deny(404)
+    return _read(request, _CHILDREN + "/" + child_id + "/calendar")
+
+
+def instructor_calendar(request, offering_id):
+    """Read calendars for eligible enrolments in an assigned offering."""
+    selected = str(offering_id)
+    if not _UUID.fullmatch(selected):
+        return _deny(404)
+    return _read(request, _OFFERINGS + "/" + selected + "/calendar")
