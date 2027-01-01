@@ -1,16 +1,20 @@
 """File: services/identity/identity_bff/family_classroom.py
-Purpose: Read-only adult family/classroom paths using the existing
+Purpose: Adult family/classroom reads and strictly gated cancellation using the existing
     confidential identity and Native session pair. Native exclusively decides
-    guardian linkage, instructor assignment and permissible projections.
+    guardian linkage, instructor assignment, permissible projections and
+    permission to cancel one independently approved Native assignment.
 Related: config/{settings,urls}.py, identity_bff/{formative,views}.py,
     tests/test_family_classroom.py, S01 exact app ingress, S03 Native API.
-No new token, cookie, role, write, generic proxy or canonical public route.
+No new token, cookie, role, generic proxy or canonical public route.
+Assignment cancellation is independent of the read-only release flags and
+requires an explicitly enabled cancellation-only POST; creation is not exposed.
 """
 import json
 import re
 from datetime import date
 
 from django.conf import settings
+from django.core.exceptions import RequestDataTooBig
 
 from . import formative
 
@@ -21,6 +25,10 @@ _OFFERINGS = "/api/valoria/instructor/offerings"
 _UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\Z")
 _CHILD_ID = re.compile(r"[1-9][0-9]{0,9}\Z")
 _MAX_CHILD_ID = 2147483647
+_OPERATION_ID = re.compile(
+    r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\Z")
+# Command consists of two opaque UUIDs and the literal cancellation kind.
+_CANCEL_REQUEST_LIMIT = 1024
 _OFFERING_FIELDS = frozenset((
     "offeringId", "offeringName", "cohortName", "programmeName", "courseName",
 ))
@@ -210,3 +218,88 @@ def instructor_assignment_history(request, offering_id):
         return _history_disabled(request)
     return _read(request, _OFFERINGS + "/" + selected + "/assignments",
                  validate=lambda data: _valid_assignment_history(data, "instructor", selected))
+
+
+def _cancel(request, path):
+    """Forward one exact adult cancellation to the existing Native CSRF path.
+
+    ExactOriginMiddleware and session-backed Django CsrfViewMiddleware run
+    before this view. The existing Native transport obtains a separate
+    session-bound CSRF challenge; it never forwards browser identity claims.
+    Native remains the sole authority and owns the atomic write and receipt.
+    """
+    if (getattr(request, "sumlaude_origin", None) != settings.PRODUCT_ORIGIN
+            or request.path_info != path
+            or not settings.FAMILY_CLASSROOM_BFF_ENABLED
+            or not getattr(settings, "FAMILY_ASSIGNMENT_HISTORY_BFF_ENABLED", False)
+            or not getattr(settings, "FAMILY_ASSIGNMENT_CANCEL_BFF_ENABLED", False)):
+        return _deny(404)
+    if request.method != "POST":
+        response = _deny(405)
+        response["Allow"] = "POST"
+        return response
+    if request.META.get("QUERY_STRING", ""):
+        return _deny(400)
+    cookie = formative._paired_product_cookie(request)
+    if cookie is None or request.session.get("age_choice") != "adult":
+        return _deny(401)
+    csrf = request.META.get("HTTP_X_CSRFTOKEN", "")
+    if not isinstance(csrf, str) or not csrf:
+        return _deny(403)
+    if request.content_type != "application/json":
+        return _deny(415)
+    try:
+        # Avoid buffering a body known to exceed this narrowly bounded command.
+        declared = request.META.get("CONTENT_LENGTH")
+        if declared and int(declared) > _CANCEL_REQUEST_LIMIT:
+            return _deny(413)
+        content = request.body
+        if len(content) > _CANCEL_REQUEST_LIMIT:
+            return _deny(413)
+        command = json.loads(content.decode("utf-8"),
+                             object_pairs_hook=formative._unique_json_object)
+    except RequestDataTooBig:
+        return _deny(413)
+    except (ValueError, TypeError, RecursionError):
+        return _deny(400)
+    if (not isinstance(command, dict)
+            or set(command) != {"kind", "assignmentId", "operationId"}
+            or command["kind"] != "cancel"
+            or not isinstance(command["assignmentId"], str)
+            or not _UUID.fullmatch(command["assignmentId"])
+            or not isinstance(command["operationId"], str)
+            or not _OPERATION_ID.fullmatch(command["operationId"])):
+        return _deny(400)
+
+    # Serialize only the validated three-field command instead of forwarding
+    # browser-supplied bytes. No actor, role, authority, release or URL claims.
+    body = json.dumps(command, ensure_ascii=True, separators=(",", ":")).encode("ascii")
+    try:
+        forwarded = formative._forward_native(path, body, cookie, csrf, strict_json=True)
+        if forwarded is None:
+            return _deny(503)
+        status, result = forwarded
+    except (ValueError, TypeError, RecursionError):
+        return _deny(503)
+    if status not in formative._NATIVE_STATUSES or not isinstance(result, dict):
+        return _deny(503)
+    if status != 200:
+        return _deny(status)
+    if result != {"assignmentId": command["assignmentId"], "status": "cancelled"}:
+        return _deny(503)
+    return formative._private_get_response((200, result, "application/json"))
+
+
+def guardian_assignment_cancel(request, child_id):
+    """Cancel one assignment only in the exact selected guardian child scope."""
+    if not _CHILD_ID.fullmatch(child_id) or int(child_id) > _MAX_CHILD_ID:
+        return _deny(404)
+    return _cancel(request, _CHILDREN + "/" + child_id + "/assignments/cancel")
+
+
+def instructor_assignment_cancel(request, offering_id):
+    """Cancel one assignment only in the exact selected instructor offering."""
+    selected = str(offering_id)
+    if not _UUID.fullmatch(selected):
+        return _deny(404)
+    return _cancel(request, _OFFERINGS + "/" + selected + "/assignments/cancel")

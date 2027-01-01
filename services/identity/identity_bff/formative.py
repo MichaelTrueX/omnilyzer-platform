@@ -57,13 +57,24 @@ def _paired_product_cookie(request):
     return cookie if hmac.compare_digest(candidate, digest) else None
 
 
-def _forward_native(path, content, cookie, validated_csrf):
+def _unique_json_object(pairs):
+    """Reject duplicate object members rather than accepting last-value-wins."""
+    obj = {}
+    for key, value in pairs:
+        if key in obj:
+            raise ValueError("duplicate JSON member")
+        obj[key] = value
+    return obj
+
+
+def _forward_native(path, content, cookie, validated_csrf, *, strict_json=False):
     """Forward one bounded JSON POST to the fixed loopback Native runtime.
 
     Do not proxy Django cookies, Keycloak secrets or inbound browser headers.
     Django already validated its own session CSRF. Native independently
     requires its cookie-bound challenge, fetched only for this paired cookie.
     Neither protection is substituted for the other or exposed cross-origin.
+    Strict receipt callers additionally require exact JSON media and unique keys.
     """
     if not isinstance(validated_csrf, str) or not validated_csrf:
         return None
@@ -95,11 +106,14 @@ def _forward_native(path, content, cookie, validated_csrf):
         connection.request("POST", path, body=content, headers=headers)
         native = connection.getresponse()
         response = native.read(_RESPONSE_LIMIT + 1)
+        content_type = native.getheader("Content-Type", "").lower()
+        valid_media = (content_type.split(";", 1)[0].strip() == "application/json"
+                       if strict_json else "application/json" in content_type)
         if (native.status not in _NATIVE_STATUSES
-                or len(response) > _RESPONSE_LIMIT
-                or "application/json" not in native.getheader("Content-Type", "").lower()):
+                or len(response) > _RESPONSE_LIMIT or not valid_media):
             return None
-        parsed = json.loads(response)
+        parsed = (json.loads(response.decode("utf-8"), object_pairs_hook=_unique_json_object)
+                  if strict_json else json.loads(response))
         return (native.status, parsed) if isinstance(parsed, dict) else None
     except (OSError, TimeoutError, http.client.HTTPException, ValueError,
             UnicodeError, json.JSONDecodeError):

@@ -55,6 +55,12 @@ _assignment_history_flag = os.environ.get("SUMLAUDE_ASSIGNMENT_HISTORY_BFF_ENABL
 if _assignment_history_flag not in ("0", "1"):
     raise RuntimeError("invalid assignment history release flag")
 FAMILY_ASSIGNMENT_HISTORY_BFF_ENABLED = _assignment_history_flag == "1"
+# Cancellation has a separate release gate. A readable assignment history
+# never grants write authority, and the POST remains disabled by default.
+_assignment_cancel_flag = os.environ.get("SUMLAUDE_ASSIGNMENT_CANCEL_BFF_ENABLED", "0")
+if _assignment_cancel_flag not in ("0", "1"):
+    raise RuntimeError("invalid assignment cancellation release flag")
+FAMILY_ASSIGNMENT_CANCEL_BFF_ENABLED = _assignment_cancel_flag == "1"
 ALLOWED_HOSTS = [parsed.hostname]
 if CANONICAL_AUTH_ENABLED:
     ALLOWED_HOSTS.append("sumlaude.com")
