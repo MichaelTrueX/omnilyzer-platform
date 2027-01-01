@@ -61,6 +61,12 @@ _assignment_cancel_flag = os.environ.get("SUMLAUDE_ASSIGNMENT_CANCEL_BFF_ENABLED
 if _assignment_cancel_flag not in ("0", "1"):
     raise RuntimeError("invalid assignment cancellation release flag")
 FAMILY_ASSIGNMENT_CANCEL_BFF_ENABLED = _assignment_cancel_flag == "1"
+# Creation is independent of cancellation and history. Enable only after the
+# exact Native source, write authority and DEV persistence are qualified.
+_assignment_create_flag = os.environ.get("SUMLAUDE_ASSIGNMENT_CREATE_BFF_ENABLED", "0")
+if _assignment_create_flag not in ("0", "1"):
+    raise RuntimeError("invalid assignment creation release flag")
+FAMILY_ASSIGNMENT_CREATE_BFF_ENABLED = _assignment_create_flag == "1"
 ALLOWED_HOSTS = [parsed.hostname]
 if CANONICAL_AUTH_ENABLED:
     ALLOWED_HOSTS.append("sumlaude.com")

@@ -145,7 +145,9 @@ class FamilyReadTests(SimpleTestCase):
             self.assert_private(result)
         self.native.assert_not_called()
 
-    @override_settings(FAMILY_ASSIGNMENT_HISTORY_BFF_ENABLED=True)
+    @override_settings(FAMILY_ASSIGNMENT_HISTORY_BFF_ENABLED=True,
+                       FAMILY_ASSIGNMENT_CREATE_BFF_ENABLED=False,
+                       FAMILY_ASSIGNMENT_CANCEL_BFF_ENABLED=False)
     def test_assignment_history_private_read_only_contract(self):
         """Both scopes are exact, non-cacheable and cannot grant write capability."""
         self.authenticate()
@@ -180,6 +182,76 @@ class FamilyReadTests(SimpleTestCase):
             self.native.assert_not_called()
             self.assertIn(self.client.post(path, secure=True).status_code, (403, 405))
             self.native.assert_not_called()
+
+    @override_settings(FAMILY_ASSIGNMENT_HISTORY_BFF_ENABLED=True,
+                       FAMILY_ASSIGNMENT_CREATE_BFF_ENABLED=True,
+                       FAMILY_ASSIGNMENT_CANCEL_BFF_ENABLED=True)
+    def test_assignment_history_independently_gated_write_projection(self):
+        """Both exact GETs retain the same shape and strict Native boundaries."""
+        self.authenticate()
+        self.native.side_effect = None
+        for path, scope in (
+            (CHILDREN + "/123/assignments", {"kind": "guardian", "childUserId": 123}),
+            (OFFERINGS + "/" + UUID + "/assignments", {"kind": "instructor", "offeringId": UUID}),
+        ):
+            common = {"authorityId": UUID, "learnerUserId": 123,
+                      "courseLabel": "Synthetic course", "lessonId": "square-root-function",
+                      "lessonTitle": "Square root function"}
+            option = {**common, "eligibleDates": ["2028-02-29", "2028-03-01"]}
+            row = {**common, "assignmentId": UUID, "dueOn": "2028-02-29",
+                   "status": "active", "canCancel": True}
+            payload = {"scope": scope, "source": "native-noncredit-formative-assignment",
+                       "officialGrades": False, "options": [option], "assignments": [row]}
+            self.native.return_value = (200, payload, "application/json")
+            result = self.get(path)
+            self.assertEqual(result.status_code, 200)
+            self.assertEqual(result.json(), payload)
+            self.assert_private(result)
+            for flag in ("FAMILY_ASSIGNMENT_CREATE_BFF_ENABLED", "FAMILY_ASSIGNMENT_CANCEL_BFF_ENABLED"):
+                with override_settings(**{flag: False}):
+                    self.assertEqual(self.get(path).status_code, 503)
+            with override_settings(FAMILY_ASSIGNMENT_CREATE_BFF_ENABLED=False):
+                unchanged = {**payload, "options": []}
+                self.native.return_value = (200, unchanged, "application/json")
+                self.assertEqual(self.get(path).json(), unchanged)
+            with override_settings(FAMILY_ASSIGNMENT_CANCEL_BFF_ENABLED=False):
+                unchanged = {**payload, "assignments": [{**row, "canCancel": False}]}
+                self.native.return_value = (200, unchanged, "application/json")
+                self.assertEqual(self.get(path).json(), unchanged)
+            wrong_scope = ({"kind": "guardian", "childUserId": 456} if scope["kind"] == "guardian"
+                           else {"kind": "instructor", "offeringId": "66666666-6666-4666-8666-666666666666"})
+            invalid = [
+                {**payload, "scope": wrong_scope},
+                {**payload, "officialGrades": True},
+                {**payload, "options": [option, option]},
+                {**payload, "options": [option]*101},
+                {**payload, "options": [{**option, "extra": "synthetic"}]},
+                {**payload, "options": [{**option, "authorityId": False}]},
+                {**payload, "options": [{**option, "courseLabel": " padded "}]},
+                {**payload, "options": [{**option, "courseLabel": "Other course"}]},
+                {**payload, "options": [{**option, "lessonId": "synthetic-lesson"}]},
+                {**payload, "options": [{**option, "lessonTitle": "Unbound title"}]},
+                {**payload, "options": [{**option, "learnerUserId": True}]},
+                {**payload, "options": [{**option, "learnerUserId": 456}]},
+                {**payload, "options": [{**option, "eligibleDates": []}]},
+                {**payload, "options": [{**option, "eligibleDates": ["2027-02-29"]}]},
+                {**payload, "options": [{**option, "eligibleDates": ["2028-2-29"]}]},
+                {**payload, "options": [{**option, "eligibleDates": ["20280229"]}]},
+                {**payload, "options": [{**option, "eligibleDates": ["2028-02-29", "2028-02-29"]}]},
+                {**payload, "options": [{**option, "eligibleDates": ["2028-03-01", "2028-02-29"]}]},
+                {**payload, "options": [{**option, "eligibleDates": ["2028-02-29"]*41}]},
+                {**payload, "assignments": [{**row, "canCancel": 1}]},
+                {**payload, "assignments": [{**row, "status": "cancelled"}]},
+            ]
+            for bad in invalid:
+                self.native.return_value = (200, bad, "application/json")
+                result = self.get(path)
+                self.assertEqual(result.status_code, 503)
+                self.assertEqual(result.json(), {"error": "classroom unavailable"})
+                self.assert_private(result)
+            cancelled = {**payload, "assignments": [{**row, "status": "cancelled", "canCancel": False}]}
+            self.native.return_value = (200, cancelled, "application/json")
+            self.assertEqual(self.get(path).json(), cancelled)
 
     def test_anonymous_product_only_identity_only_and_swapped_cookie(self):
         """Neither cookie alone nor unrelated paired credentials authorizes a read."""
@@ -462,26 +534,8 @@ class FamilyReleaseFlagTests(SimpleTestCase):
         self.assertIn("invalid family classroom release flag", result.stderr)
 
 
-@override_settings(
-    SESSION_ENGINE="django.contrib.sessions.backends.cache",
-    CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}},
-    REQUIRE_GTM_ADULT_CHOICE=True, GUARDIAN_EMAIL_ENABLED=False,
-    CANONICAL_AUTH_ENABLED=True, FAMILY_CLASSROOM_BFF_ENABLED=True,
-    FAMILY_ASSIGNMENT_HISTORY_BFF_ENABLED=True, FAMILY_ASSIGNMENT_CANCEL_BFF_ENABLED=True,
-    ALLOWED_HOSTS=["app.sumlaude.com", "sumlaude.com"],
-)
-class AssignmentCancelTests(SimpleTestCase):
-    """Exercise exact cancellation paths through real origin and CSRF middleware.
-
-    Native and the real persistence behavior are independently qualified; the
-    HTTP transport is mocked except in its separately scoped fixed-hop test.
-    """
-
-    CHILD_CANCEL = CHILDREN + "/123/assignments/cancel"
-    OFFERING_CANCEL = OFFERINGS + "/" + UUID + "/assignments/cancel"
-    OPERATION = "22222222-2222-4222-a222-222222222222"
-    COMMAND = {"kind": "cancel", "assignmentId": UUID, "operationId": OPERATION}
-    RECEIPT = {"assignmentId": UUID, "status": "cancelled"}
+class _AssignmentWriteFixture:
+    """Shared synthetic middleware harness for exactly the two assignment writes."""
 
     def setUp(self):
         self.assertTrue(settings.CSRF_USE_SESSIONS)
@@ -518,7 +572,7 @@ class AssignmentCancelTests(SimpleTestCase):
             headers["HTTP_X_CSRFTOKEN"] = token
         if body is None:
             body = json.dumps(self.COMMAND)
-        return self.client.post(path or self.CHILD_CANCEL, body,
+        return self.client.post(path or self.CHILD_WRITE, body,
                                 content_type=content_type, secure=True, **headers)
 
     def assert_private(self, response):
@@ -530,6 +584,29 @@ class AssignmentCancelTests(SimpleTestCase):
         self.assertEqual(response["Cross-Origin-Resource-Policy"], "same-origin")
         self.assertEqual(response["Content-Type"], "application/json")
         self.assertNotIn("__Host-sumlaude_session", response.cookies)
+
+@override_settings(
+    SESSION_ENGINE="django.contrib.sessions.backends.cache",
+    CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}},
+    REQUIRE_GTM_ADULT_CHOICE=True, GUARDIAN_EMAIL_ENABLED=False,
+    CANONICAL_AUTH_ENABLED=True, FAMILY_CLASSROOM_BFF_ENABLED=True,
+    FAMILY_ASSIGNMENT_HISTORY_BFF_ENABLED=True, FAMILY_ASSIGNMENT_CANCEL_BFF_ENABLED=True,
+    FAMILY_ASSIGNMENT_CREATE_BFF_ENABLED=False,
+    ALLOWED_HOSTS=["app.sumlaude.com", "sumlaude.com"],
+)
+class AssignmentCancelTests(_AssignmentWriteFixture, SimpleTestCase):
+    """Exercise exact cancellation paths through real origin and CSRF middleware.
+
+    Native and the real persistence behavior are independently qualified; the
+    HTTP transport is mocked except in its separately scoped fixed-hop test.
+    """
+
+    CHILD_CANCEL = CHILDREN + "/123/assignments/cancel"
+    OFFERING_CANCEL = OFFERINGS + "/" + UUID + "/assignments/cancel"
+    CHILD_WRITE = CHILD_CANCEL
+    OPERATION = "22222222-2222-4222-a222-222222222222"
+    COMMAND = {"kind": "cancel", "assignmentId": UUID, "operationId": OPERATION}
+    RECEIPT = {"assignmentId": UUID, "status": "cancelled"}
 
     def test_both_exact_scopes_forward_only_validated_command(self):
         """No browser header or actor claim may select the Native principal."""
@@ -738,6 +815,215 @@ class AssignmentCancelTests(SimpleTestCase):
                  ('{"assignmentId":"'+UUID+'","status":"active","status":"cancelled"}').encode()),
             ):
                 maker.side_effect = [challenge, mutation]
+                upstream.getheader.return_value = media
+                upstream.read.return_value = raw
+                self.assertEqual(self.post(token=token).status_code, 503)
+
+
+@override_settings(
+    SESSION_ENGINE="django.contrib.sessions.backends.cache",
+    CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}},
+    REQUIRE_GTM_ADULT_CHOICE=True, GUARDIAN_EMAIL_ENABLED=False,
+    CANONICAL_AUTH_ENABLED=True, FAMILY_CLASSROOM_BFF_ENABLED=True,
+    FAMILY_ASSIGNMENT_HISTORY_BFF_ENABLED=True, FAMILY_ASSIGNMENT_CREATE_BFF_ENABLED=True,
+    FAMILY_ASSIGNMENT_CANCEL_BFF_ENABLED=False,
+    ALLOWED_HOSTS=["app.sumlaude.com", "sumlaude.com"],
+)
+class AssignmentCreateTests(_AssignmentWriteFixture, SimpleTestCase):
+    """Verify creation is independently gated and uses the existing secure transport."""
+
+    CHILD_CREATE = CHILDREN + "/123/assignments/create"
+    OFFERING_CREATE = OFFERINGS + "/" + UUID + "/assignments/create"
+    CHILD_WRITE = CHILD_CREATE
+    OPERATION = "22222222-2222-4222-a222-222222222222"
+    AUTHORITY = "33333333-3333-4333-b333-333333333333"
+    COMMAND = {"kind": "create", "authorityId": AUTHORITY, "lessonId": "square-root-function",
+               "dueOn": "2028-02-29", "operationId": OPERATION}
+    RECEIPT = {"assignmentId": UUID, "status": "active"}
+
+    def test_both_exact_scopes_and_source_bound_lessons(self):
+        """Only the fixed command and correct paired cookie are forwarded."""
+        self.authenticate()
+        token = self.csrf()
+        for path in (self.CHILD_CREATE, self.OFFERING_CREATE):
+            for lesson in ("square-root-function", "why-earth-supports-life"):
+                command = {**self.COMMAND, "lessonId": lesson}
+                result = self.post(path, token, body=json.dumps(command),
+                                   HTTP_AUTHORIZATION="Bearer synthetic", HTTP_X_CSRF_TOKEN="untrusted")
+                self.assertEqual(result.status_code, 200)
+                self.assertEqual(result.json(), self.RECEIPT)
+                self.assert_private(result)
+                self.native.assert_called_once_with(
+                    path, json.dumps(command, separators=(",", ":")).encode("ascii"),
+                    COOKIE, token, strict_json=True)
+                self.native.reset_mock()
+
+    def test_independent_flags_and_existing_cancel_default_off(self):
+        """Each write has its own release gate and needs the two existing flags."""
+        self.authenticate()
+        token = self.csrf()
+        for flag in ("FAMILY_CLASSROOM_BFF_ENABLED", "FAMILY_ASSIGNMENT_HISTORY_BFF_ENABLED",
+                     "FAMILY_ASSIGNMENT_CREATE_BFF_ENABLED"):
+            with override_settings(**{flag: False}):
+                for path in (self.CHILD_CREATE, self.OFFERING_CREATE):
+                    response = self.post(path, token)
+                    self.assertEqual(response.status_code, 404)
+                    self.assert_private(response)
+        cancel = {"kind": "cancel", "assignmentId": UUID, "operationId": self.OPERATION}
+        for path in (CHILDREN + "/123/assignments/cancel", OFFERINGS + "/" + UUID + "/assignments/cancel"):
+            self.assertEqual(self.post(path, token, body=json.dumps(cancel)).status_code, 404)
+        self.native.assert_not_called()
+
+    def test_creation_flag_environment_strict(self):
+        """Missing or literal 0 is disabled; malformed values fail startup."""
+        env = os.environ.copy()
+        env.pop("SUMLAUDE_ASSIGNMENT_CREATE_BFF_ENABLED", None)
+        script = "from config.settings import FAMILY_ASSIGNMENT_CREATE_BFF_ENABLED as f; print(f)"
+        for value, expected in ((None, "False"), ("0", "False"), ("1", "True")):
+            if value is not None:
+                env["SUMLAUDE_ASSIGNMENT_CREATE_BFF_ENABLED"] = value
+            result = subprocess.run([sys.executable, "-c", script], env=env,
+                                    capture_output=True, text=True, check=True)
+            self.assertEqual(result.stdout.strip(), expected)
+        env["SUMLAUDE_ASSIGNMENT_CREATE_BFF_ENABLED"] = "true"
+        result = subprocess.run([sys.executable, "-c", script], env=env, capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("invalid assignment creation release flag", result.stderr)
+
+    def test_requires_real_paired_adult_origin_and_session_csrf(self):
+        """Creation shares the real CSRF and adult session protection, not just a header."""
+        for path in (self.CHILD_CREATE, self.OFFERING_CREATE):
+            self.assertEqual(self.post(path, self.csrf()).status_code, 401)
+            for overrides in ({"age":"pending"}, {"age":"guardian"},
+                              {"absolute_deadline":int(time.time())-1}):
+                self.authenticate(**overrides)
+                response = self.post(path, self.csrf())
+                self.assertEqual(response.status_code, 401)
+                self.assert_private(response)
+        self.authenticate()
+        token = self.csrf()
+        for path in (self.CHILD_CREATE, self.OFFERING_CREATE):
+            self.assertEqual(self.post(path, None, HTTP_X_CSRF_TOKEN="f"*64).status_code, 403)
+            self.assertEqual(self.post(path, "wrong").status_code, 403)
+            self.assertEqual(self.post(path, token, origin="https://unapproved.example").status_code, 403)
+        self.client.cookies["__Host-sumlaude_session"] = "d"*64
+        self.assertEqual(self.post(token=token).status_code, 401)
+        self.authenticate(origin=PUBLIC)
+        canonical_token = self.csrf(host="sumlaude.com")
+        self.assertEqual(self.post(token=canonical_token, origin=PUBLIC, host="sumlaude.com").status_code, 404)
+        self.native.assert_not_called()
+
+    def test_exact_post_only_no_query_or_noncanonical_scope(self):
+        """No broad selector, arbitrary method or extra path is accepted."""
+        self.authenticate()
+        token = self.csrf()
+        for path in (self.CHILD_CREATE, self.OFFERING_CREATE):
+            for response in (self.client.get(path, secure=True), self.client.options(path, secure=True),
+                             self.client.delete(path, secure=True,
+                                                HTTP_ORIGIN=APP, HTTP_X_CSRFTOKEN=token)):
+                self.assertEqual(response.status_code, 405)
+                self.assertEqual(response["Allow"], "POST")
+                self.assert_private(response)
+            self.assertEqual(self.post(path + "?scope=other", token).status_code, 400)
+        for path in (self.CHILD_CREATE + "/", self.OFFERING_CREATE + "/",
+                     CHILDREN + "/0/assignments/create", CHILDREN + "/01/assignments/create",
+                     CHILDREN + "/2147483648/assignments/create",
+                     OFFERINGS + "/unknown/assignments/create",
+                     OFFERINGS + "/AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA/assignments/create"):
+            self.assertEqual(self.post(path, token).status_code, 404)
+        self.native.assert_not_called()
+
+    def test_exact_command_real_civil_date_and_no_extra_fields(self):
+        """JSON, lesson ID, opaque authority, operation UUIDv4 and date are strict."""
+        self.authenticate()
+        token = self.csrf()
+        bad = [
+            b"not json", b"[]", b"{}", b"null", b"\xff",
+            json.dumps({**self.COMMAND, "kind": "cancel"}),
+            json.dumps({**self.COMMAND, "assignmentId": UUID}),
+            json.dumps({**self.COMMAND, "actorUserId": 123}),
+            json.dumps({**self.COMMAND, "authorityId": "opaque"}),
+            json.dumps({**self.COMMAND, "authorityId": False}),
+            json.dumps({**self.COMMAND, "authorityId": "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA"}),
+            json.dumps({**self.COMMAND, "lessonId": "synthetic-lesson"}),
+            json.dumps({**self.COMMAND, "lessonId": []}),
+            json.dumps({**self.COMMAND, "operationId": "22222222-2222-3222-a222-222222222222"}),
+            json.dumps({**self.COMMAND, "operationId": "22222222-2222-4222-1222-222222222222"}),
+            json.dumps({**self.COMMAND, "operationId": self.OPERATION.upper()}),
+            '{"dueOn":"2028-02-29",'+json.dumps(self.COMMAND)[1:],
+        ]
+        bad.extend(json.dumps({**self.COMMAND, "dueOn": due}) for due in
+                   ("2027-02-29", "2028-02-30", "2028-2-29", "20280229", "2028-W09-2",
+                    "2028-02-29T00:00:00Z", "0000-01-01", None, 20280229, []))
+        for body in bad:
+            response = self.post(token=token, body=body)
+            self.assertEqual(response.status_code, 400, body)
+            self.assert_private(response)
+        self.assertEqual(self.post(token=token, body="x"*1025).status_code, 413)
+        self.assertEqual(self.post(token=token, content_type="text/plain").status_code, 415)
+        self.native.assert_not_called()
+
+    def test_native_denial_and_exact_active_receipt(self):
+        """Do not leak Native details or report an invalid write as committed."""
+        self.authenticate()
+        token = self.csrf()
+        for status in (400, 401, 403, 404, 409, 422):
+            self.native.return_value = (status, {"private": "synthetic detail"})
+            response = self.post(token=token)
+            self.assertEqual(response.status_code, status)
+            self.assertEqual(response.json(), {"error": "classroom unavailable"})
+            self.assert_private(response)
+        for result in (
+            None, (201, self.RECEIPT), (302, {}), (200, []), (200, {"status": "active"}),
+            (200, {**self.RECEIPT, "authorityId": self.AUTHORITY}),
+            (200, {**self.RECEIPT, "assignmentId": "opaque"}),
+            (200, {**self.RECEIPT, "assignmentId": "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA"}),
+            (200, {**self.RECEIPT, "status": "cancelled"}),
+        ):
+            self.native.return_value = result
+            response = self.post(token=token)
+            self.assertEqual(response.status_code, 503)
+            self.assertEqual(response.json(), {"error": "classroom unavailable"})
+            self.assert_private(response)
+
+    def test_real_transport_create_fixed_native_csrf_challenge(self):
+        """Reuse the cancellation transport and obtain Native session-bound CSRF."""
+        self.authenticate()
+        token = self.csrf()
+        self.native.side_effect = _REAL_POST_FORWARD
+        with mock.patch.object(formative.http.client, "HTTPConnection") as maker:
+            challenge, mutation = mock.Mock(), mock.Mock()
+            maker.side_effect = [challenge, mutation]
+            native_csrf = "e"*64
+            for connection, payload in ((challenge, {"csrfToken": native_csrf}), (mutation, self.RECEIPT)):
+                upstream = connection.getresponse.return_value
+                upstream.status = 200
+                upstream.getheader.return_value = "application/json"
+                upstream.read.return_value = json.dumps(payload).encode()
+            result = self.post(token=token)
+            self.assertEqual(result.status_code, 200)
+            self.assert_private(result)
+            self.assertEqual(maker.call_args_list, [mock.call("127.0.0.1", 18741, timeout=6)]*2)
+            challenge.request.assert_called_once_with("GET", "/api/auth/csrf", headers={
+                "Host": "app.sumlaude.com", "X-Forwarded-Proto": "https",
+                "Cookie": "__Host-sumlaude_session=" + COOKIE, "Accept": "application/json",
+            })
+            mutation.request.assert_called_once_with("POST", self.CHILD_CREATE,
+                body=json.dumps(self.COMMAND, separators=(",", ":")).encode("ascii"), headers={
+                    "Host": "app.sumlaude.com", "X-Forwarded-Proto": "https",
+                    "Accept": "application/json", "Content-Type": "application/json",
+                    "Cookie": "__Host-sumlaude_session=" + COOKIE, "Origin": APP,
+                    "Sec-Fetch-Site": "same-origin", "X-CSRF-Token": native_csrf,
+                })
+            for connection in (challenge, mutation):
+                connection.close.assert_called_once()
+            for media, raw in (
+                ("text/application/json-like", json.dumps(self.RECEIPT).encode()),
+                ("application/json",
+                 ('{"assignmentId":"'+UUID+'","status":"cancelled","status":"active"}').encode()),
+            ):
+                maker.side_effect = [challenge, mutation]
+                upstream = mutation.getresponse.return_value
                 upstream.getheader.return_value = media
                 upstream.read.return_value = raw
                 self.assertEqual(self.post(token=token).status_code, 503)

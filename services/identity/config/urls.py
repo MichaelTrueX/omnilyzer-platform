@@ -2,7 +2,7 @@
 Purpose: Existing confidential OIDC routes, exact CSRF-checked formative POST
     and signed-session Native lesson, stage-help and protected-media GETs.
     Adds flag-gated exact adult family and instructor read-only app routes
-    and independently flag-gated cancellation POSTs.
+    and independently flag-gated cancellation and creation POSTs.
 Related: services/identity/identity_bff/{views,formative}.py,
     services/identity/config/settings.py, Sumlaude S01 NGINX ingress,
     Sumlaude S03 PR #366 source-pinned student reveals.
@@ -37,6 +37,8 @@ urlpatterns = [
             family_classroom.guardian_assignment_history),
     re_path(r"^api/valoria/family/children/(?P<child_id>[1-9][0-9]{0,9})/assignments/cancel\Z",
             family_classroom.guardian_assignment_cancel),
+    re_path(r"^api/valoria/family/children/(?P<child_id>[1-9][0-9]{0,9})/assignments/create\Z",
+            family_classroom.guardian_assignment_create),
     path("api/valoria/instructor/offerings", family_classroom.instructor_offerings),
     path("api/valoria/instructor/offerings/<uuid:offering_id>/native-summary",
          family_classroom.instructor_summary),
@@ -46,6 +48,8 @@ urlpatterns = [
          family_classroom.instructor_assignment_history),
     path("api/valoria/instructor/offerings/<uuid:offering_id>/assignments/cancel",
          family_classroom.instructor_assignment_cancel),
+    path("api/valoria/instructor/offerings/<uuid:offering_id>/assignments/create",
+         family_classroom.instructor_assignment_create),
     # Math/Science progress is routed here by the exact NGINX override, never directly to Native.
     path("api/valoria/learning/courses/<uuid:course_id>/formative/<slug:lesson_id>/progress",
          formative.formative_progress),
