@@ -144,6 +144,24 @@ and rejection of duplicate or ambiguous operations. Record elapsed time,
 active work, tokens and failure cause for comparison with prior routine
 releases.
 
+### Routine release administration
+
+Reuse the [existing measurement record in issue #281](https://github.com/MichaelTrueX/omnilyzer-platform/issues/281#issuecomment-6914004314),
+not another checklist, issue, service or reporting framework. For each of
+two ordinary comparable releases, record the exact source and digest,
+actual acceptance outcome/receipt, active administration minutes (including
+operator and owner interventions), owner relay count, elapsed time and
+any failure/retry cause. Keep initial installation and exceptional recovery
+separate from routine release work; passive waiting is not active work.
+
+The [historical execution timings](https://github.com/MichaelTrueX/omnilyzer-platform/issues/281#issuecomment-7381260500)
+do not establish active administration minutes. The 90% reduction target
+is `NOT_MEASURED` until a nonzero observed same-scope former-process baseline
+and two actual comparable accepted releases exist. Calculate the reduction
+as `100 * (baseline - mean(new active minutes)) / baseline`. Synthetic
+tests, fewer copied fields, shorter execution and elapsed waiting cannot
+substitute for that measurement.
+
 ### Private DEV host pilot
 
 [The dedicated Compose profile](../../deployment/runtime/dev/analytics.compose.direct-pilot.yaml)
@@ -268,3 +286,16 @@ provider remain separate live work. No service or caller is enabled here.
 An uncertain publication preserves the deployed outcome and blocks further
 updates for reconciliation. Never rerun activation or reissue a signature
 from an old row. A verified rollback or historical replay yields no signature.
+
+### Reusable unsigned DEV target draft
+
+`prepare_unsigned_dev_target` in the existing admission module derives all
+nine target fields from the candidate and rollback Task013 review identities,
+the fixed DEV-only scope and the existing fifteen-minute maximum lifetime.
+No per-version hand-copying of approval fields is needed. The returned bytes
+are canonical and inert; the review projections and the draft alone prove
+neither authentic original evidence nor prior host acceptance. The protected
+policy must still independently establish both before signing. The existing
+signature consumer, manifest binding, expiry checks and one-shot transaction
+retain authority. No CLI, signer, privilege installation or release caller
+is added, and there is no PROD draft or change to HOLD.

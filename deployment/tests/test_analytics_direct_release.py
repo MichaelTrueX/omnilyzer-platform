@@ -25,7 +25,7 @@ from unittest.mock import patch
 
 from deployment.analytics_direct_admission import (
     APPROVAL_NAMESPACE, DEV_APPROVAL_NAMESPACE, DEV_NAMESPACE, DEV_POLICY, OWNER, DEV,
-    SignedAnalyticsAdmission,
+    SignedAnalyticsAdmission, prepare_unsigned_dev_target,
 )
 from deployment import analytics_direct_admission as admission
 from deployment import analytics_direct_compose as compose
@@ -34,7 +34,8 @@ from deployment.analytics_direct_compose import (
     AnalyticsProdCompose, AnalyticsDevPilotCompose, DOCKER, IMAGE_PREFIX, PROJECT, SERVICE,
 )
 from deployment.analytics_direct_release import (
-    DEV_RECEIPT_KIND, DevAcceptance, DirectReleaseHold, ReleaseApproval, release_analytics,
+    DEV_RECEIPT_KIND, MAX_APPROVAL_SECONDS, DevAcceptance, DirectReleaseHold,
+    ReleaseApproval, release_analytics,
 )
 from deployment.analytics_signed_release_consumer import AnalyticsSignedEvidenceReview
 from deployment.analytics_signed_source_pin import AnalyticsSourceReviewReceipt
@@ -540,6 +541,72 @@ class AnalyticsDirectDevCustodyTest(unittest.TestCase):
                     template.assert_not_called()
 
 
+# Section: Inert reusable DEV target preparation, independent of any host or signature.
+class UnsignedDevDraftTests(unittest.TestCase):
+    """Create canonical DEV proposals from synthetic original-review projections."""
+
+    def setUp(self):
+        """Use distinct fixture releases and a fixed clock for reproducibility."""
+        self.candidate = FixtureAdmission(digest("b"), digest("a"), 2).evidence
+        self.previous = replace(
+            FixtureAdmission(digest("a"), digest("c"), 1).evidence,
+            manifest_sha256="e" * 64,
+        )
+
+    def test_ordinary_version_changes_need_no_manually_copied_fields(self):
+        """Derive the exact nine fields for consecutive releases automatically."""
+        with patch.object(admission.time, "time", return_value=1700000000):
+            raw = prepare_unsigned_dev_target(self.candidate, self.previous)
+            next_candidate = replace(
+                FixtureAdmission(digest("c"), digest("b"), 3).evidence, manifest_sha256="d" * 64,
+            )
+            subsequent = prepare_unsigned_dev_target(next_candidate, self.candidate)
+        expected = {
+            "scope": "analytics-application-only-rollback-compatible-v1", "stage": "dev",
+            "source_commit": "2" * 40, "candidate_digest": digest("b"),
+            "previous_digest": digest("a"), "dev_evidence_sha256": None,
+            "expires_at": 1700000000 + MAX_APPROVAL_SECONDS,
+            "task013_manifest_sha256": "f" * 64, "rollback_manifest_sha256": "e" * 64,
+        }
+        self.assertEqual(raw, (json.dumps(expected, sort_keys=True, separators=(",", ":")) + "\n").encode())
+        self.assertEqual(json.loads(subsequent), {
+            **expected, "source_commit": "3" * 40, "candidate_digest": digest("c"),
+            "previous_digest": digest("b"), "task013_manifest_sha256": "d" * 64,
+            "rollback_manifest_sha256": "f" * 64,
+        })
+
+    def test_rejects_untyped_or_inconsistent_candidate_and_rollback_reviews(self):
+        """Both sides must identify the expected immutable release, not arbitrary claims."""
+        for side in ("candidate", "rollback"):
+            review = self.candidate if side == "candidate" else self.previous
+            for malformed in (
+                None, {"source": review.source}, replace(review, source=None),
+                replace(review, manifest_sha256="invalid"), replace(review, release_version="latest"),
+                replace(review, release_run_id=True), replace(review, image="unrelated"),
+                replace(review, source=replace(review.source, source_commit="invalid")),
+                replace(review, source=replace(review.source, oci_manifest_digest="latest")),
+            ):
+                with self.subTest(side=side, value=malformed):
+                    with self.assertRaises(DirectReleaseHold):
+                        prepare_unsigned_dev_target(
+                            malformed if side == "candidate" else self.candidate,
+                            malformed if side == "rollback" else self.previous,
+                        )
+
+    def test_rejects_same_image_and_claimed_authority(self):
+        """Do not turn self-asserted authorization or a no-op into a proposal."""
+        for candidate, previous in (
+            (self.candidate, self.candidate),
+            (replace(self.candidate, deployment_authorized=True), self.previous),
+            (self.candidate, replace(self.previous, deployment_authorized=True)),
+            (replace(self.candidate, source=replace(self.candidate.source, release_authorized=True)), self.previous),
+            (self.candidate, replace(self.previous, source=replace(self.previous.source, deployment_authorized=True))),
+        ):
+            with self.subTest(candidate=candidate, previous=previous):
+                with self.assertRaises(DirectReleaseHold):
+                    prepare_unsigned_dev_target(candidate, previous)
+
+
 # Section: Signed DEV publication and compatibility with the existing PROD consumer.
 class PilotPublicationTests(_DevPilotCase):
     """Use real local signatures, simulated installed custody and fake Docker."""
@@ -572,7 +639,9 @@ class PilotPublicationTests(_DevPilotCase):
             "expires_at": self.approval_expiry, "task013_manifest_sha256": "f" * 64,
             "rollback_manifest_sha256": "e" * 64,
         }
-        self.raw = self.canonical(self.target)
+        with patch.object(admission.time, "time", return_value=self.approval_expiry - MAX_APPROVAL_SECONDS):
+            self.raw = prepare_unsigned_dev_target(self.candidate, self.previous)
+        self.assertEqual(self.raw, self.canonical(self.target))
         self.approval_id = hashlib.sha256(self.raw).hexdigest()
         self.target_signature = self.sign(DEV_POLICY, DEV_APPROVAL_NAMESPACE, self.raw)
         self.signed_bytes = self.canonical({
@@ -630,6 +699,41 @@ class PilotPublicationTests(_DevPilotCase):
             review_task013=lambda: self.candidate, review_rollback=lambda: self.previous,
             attest_by_id=self.attest if provider is None else provider,
         )
+
+    def test_unsigned_draft_is_inert(self):
+        """A prepared target without a separately verified signature cannot be admitted."""
+        consumer = SignedAnalyticsAdmission(
+            lambda: self.fail("unsigned draft unexpectedly reached Task013 review"),
+            review_rollback=lambda: self.fail("unsigned draft unexpectedly reached rollback review"),
+            approval=self.raw, approval_signature=b"", target_signers=self.keys[DEV_POLICY],
+        )
+        with self.assertRaises(DirectReleaseHold):
+            consumer.verify(self.approval_id)
+        self.assertFalse(self.database.exists())
+        self.assertEqual(self.calls, [])
+
+    def test_signed_draft_cannot_change_original_evidence(self):
+        """The existing signed consumer independently rejects changed review identities."""
+        for candidate, previous in (
+            (replace(self.candidate, manifest_sha256="0" * 64), self.previous),
+            (self.candidate, replace(self.previous, manifest_sha256="0" * 64)),
+        ):
+            with self.subTest(candidate=candidate, previous=previous):
+                consumer = SignedAnalyticsAdmission(
+                    lambda: candidate, review_rollback=lambda: previous, approval=self.raw,
+                    approval_signature=self.target_signature, target_signers=self.keys[DEV_POLICY],
+                )
+                with self.assertRaises(DirectReleaseHold):
+                    consumer.verify(self.approval_id)
+        self.assertEqual(self.switches, [])
+
+    def test_prepared_target_expiry_is_not_extended_by_signature(self):
+        """A separately signed proposal still expires before any release mutation."""
+        with patch.object(admission.time, "time", return_value=self.approval_expiry + 1):
+            with self.assertRaisesRegex(DirectReleaseHold, "expired"):
+                self.pilot()
+        self.assertEqual(self.switches, [])
+        self.assertEqual(self.requests, [])
 
     def test_publication_verifies_with_original_prod_admission_and_never_reissues(self):
         """The owner's separate PROD approval hashes the payload, never its wrapper."""

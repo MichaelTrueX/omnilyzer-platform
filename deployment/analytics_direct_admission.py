@@ -1,7 +1,7 @@
 """File: deployment/analytics_direct_admission.py
 
-Purpose: Verify Analytics target approvals and publish or consume a
-    detached DEV functional receipt for the exact verified release.
+Purpose: Prepare unsigned DEV target drafts, verify Analytics target approvals
+    and publish or consume a detached DEV functional receipt for the exact release.
 Related: analytics_direct_release.py, analytics_signed_release_consumer.py
     analytics_direct_compose.py, analytics_direct_pilot_preflight.py and
     release/analytics_owner_source_selection.py.
@@ -20,16 +20,21 @@ import os
 from pathlib import Path
 import stat
 import subprocess
+import time
 
 from .analytics_direct_compose import AnalyticsDevPilotCompose
 from .analytics_direct_pilot_preflight import JOURNAL, TRUST
 from .analytics_direct_pilot_probe import PilotFixture
 from .analytics_direct_release import (
-    DEV_RECEIPT_FIELDS, DEV_RECEIPT_KIND, DevAcceptance, DirectReleaseHold, ReleaseApproval,
-    ReleaseResult, _run_serialized,
+    DEV_RECEIPT_FIELDS, DEV_RECEIPT_KIND, MAX_APPROVAL_SECONDS, DevAcceptance,
+    DirectReleaseHold, ReleaseApproval, ReleaseResult, _run_serialized,
 )
 from .analytics_signed_release_consumer import AnalyticsSignedEvidenceReview
-from .policy import APPROVED_OCI_HOST, validate_sha256
+from .analytics_signed_source_pin import AnalyticsSourceReviewReceipt
+from .policy import (
+    APPROVED_OCI_HOST, DeploymentPolicyError, validate_digest, validate_semver,
+    validate_sha256, validate_source_sha,
+)
 from .promotion import ANALYTICS_REPOSITORY
 
 
@@ -40,16 +45,79 @@ OWNER = "MichaelTrueX"
 DEV = "omnilyzer-analytics-dev"
 DEV_POLICY = "omnilyzer-analytics-dev-policy"
 _LIMIT = 8192
+_TARGET_SCOPE = "analytics-application-only-rollback-compatible-v1"
+_TARGET_FIELDS = frozenset({
+    "scope", "stage", "source_commit", "candidate_digest", "previous_digest",
+    "dev_evidence_sha256", "expires_at", "task013_manifest_sha256",
+    "rollback_manifest_sha256",
+})
 
 
-# Section 1: Closed payloads and isolated OpenSSH verification.
-def _closed_record(raw: bytes, fields: set[str]) -> dict:
+# Section 1: Canonical data and inert DEV draft preparation.
+def _canonical_record(data: dict) -> bytes:
+    """Use the same canonical JSON representation for preparation and verification."""
+    return (json.dumps(data, sort_keys=True, separators=(",", ":")) + "\n").encode()
+
+
+def _draft_review_source(review: AnalyticsSignedEvidenceReview) -> AnalyticsSourceReviewReceipt:
+    """Check the shape of an inert Task013 review, not its authenticity or acceptance."""
+    if (
+        type(review) is not AnalyticsSignedEvidenceReview
+        or type(review.source) is not AnalyticsSourceReviewReceipt
+    ):
+        raise DirectReleaseHold("Task013 review identity required for DEV draft")
+    source = review.source
+    try:
+        validate_semver(review.release_version)
+        validate_sha256(review.manifest_sha256, "Task013 manifest")
+        validate_source_sha(source.source_commit)
+        validate_digest(source.oci_manifest_digest)
+    except DeploymentPolicyError:
+        raise DirectReleaseHold("invalid Task013 review identity for DEV draft") from None
+    if (
+        type(review.release_run_id) is not int or not 0 < review.release_run_id <= 2**63 - 1
+        or review.deployment_authorized is not False
+        or source.release_authorized is not False or source.deployment_authorized is not False
+        or review.image != f"{APPROVED_OCI_HOST}/{ANALYTICS_REPOSITORY}@{source.oci_manifest_digest}"
+    ):
+        raise DirectReleaseHold("inconsistent Task013 review identity for DEV draft")
+    return source
+
+
+def prepare_unsigned_dev_target(
+    candidate: AnalyticsSignedEvidenceReview, rollback: AnalyticsSignedEvidenceReview,
+) -> bytes:
+    """Prepare nine DEV target fields from two inert reviews; never sign or grant GO.
+
+    The protected policy must independently review the original signed evidence,
+    previously accepted rollback, intended target and expiry before signing.
+    Only the existing admission and transaction may authorize a release.
+    """
+    source = _draft_review_source(candidate)
+    previous = _draft_review_source(rollback)
+    if source.oci_manifest_digest == previous.oci_manifest_digest:
+        raise DirectReleaseHold("DEV draft requires distinct candidate and rollback images")
+    return _canonical_record({
+        "scope": _TARGET_SCOPE,
+        "stage": "dev",
+        "source_commit": source.source_commit,
+        "candidate_digest": source.oci_manifest_digest,
+        "previous_digest": previous.oci_manifest_digest,
+        "dev_evidence_sha256": None,
+        "expires_at": int(time.time()) + MAX_APPROVAL_SECONDS,
+        "task013_manifest_sha256": candidate.manifest_sha256,
+        "rollback_manifest_sha256": rollback.manifest_sha256,
+    })
+
+
+# Section 2: Closed payloads and isolated OpenSSH verification.
+def _closed_record(raw: bytes, fields: set[str] | frozenset[str]) -> dict:
     """Require bounded canonical signed JSON with no unknown or duplicate fields."""
     if type(raw) is not bytes or not 0 < len(raw) <= _LIMIT:
         raise DirectReleaseHold("invalid signed release record")
     try:
         data = json.loads(raw)
-        canonical = (json.dumps(data, sort_keys=True, separators=(",", ":")) + "\n").encode()
+        canonical = _canonical_record(data)
     except (ValueError, RecursionError):
         raise DirectReleaseHold("invalid release record encoding") from None
     if type(data) is not dict or data.keys() != fields or canonical != raw:
@@ -93,7 +161,7 @@ def _verify_signature(
         raise DirectReleaseHold("release signature did not verify")
 
 
-# Section 2: Existing target approval and PROD receipt admission.
+# Section 3: Existing target approval and PROD receipt admission.
 class SignedAnalyticsAdmission:
     """Combine the original Task013 review with separate target and DEV evidence."""
 
@@ -117,15 +185,10 @@ class SignedAnalyticsAdmission:
         self, approval_id: str,
     ) -> tuple[AnalyticsSignedEvidenceReview, ReleaseApproval, DevAcceptance | None]:
         """Obtain the original verified artifact and bind it to the exact signed GO."""
-        fields = {
-            "scope", "stage", "source_commit", "candidate_digest", "previous_digest",
-            "dev_evidence_sha256", "expires_at", "task013_manifest_sha256",
-            "rollback_manifest_sha256",
-        }
-        signed = _closed_record(self._approval, fields)
+        signed = _closed_record(self._approval, _TARGET_FIELDS)
         if (
             hashlib.sha256(self._approval).hexdigest() != approval_id
-            or signed.pop("scope") != "analytics-application-only-rollback-compatible-v1"
+            or signed.pop("scope") != _TARGET_SCOPE
         ):
             raise DirectReleaseHold("target approval is not the application-only release")
         if signed["stage"] == "prod":
@@ -188,7 +251,7 @@ class SignedAnalyticsAdmission:
         )
 
 
-# Section 3: Fixed DEV public authorities. The executor never holds a signing key.
+# Section 4: Fixed DEV public authorities. The executor never holds a signing key.
 def _require_protected_directory(path: Path) -> None:
     """Reject links and non-root or writable ancestors of pilot state and trust."""
     try:
