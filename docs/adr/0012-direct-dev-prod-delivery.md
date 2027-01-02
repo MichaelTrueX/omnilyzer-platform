@@ -255,6 +255,16 @@ pilot, or establish actual DEV acceptance. The independently reviewed host
 installation must supply the trusted synthetic account and dataset and
 qualify the exact transport on the real signed image.
 
+`prepare_synthetic_report_events` uses the existing validated `PilotFixture`
+as the single source of truth for the owner report's pageviews, distinct
+sessions and one QA path. It prepares only deterministic, target-free event
+payloads in memory, matching the pinned product's Workspace event/summary
+contract. It does not print credentials, select a database or Workspace,
+or insert events. The approved installation must create the distinct owner
+and foreign Workspaces and apply the plan exactly once to a fresh isolated
+synthetic owner dataset within the report's seven-day window. Generating
+the payloads neither provisions accounts nor establishes DEV acceptance.
+
 ### Verified publication of a DEV receipt
 
 The disabled `release_verified_pilot` entry point in

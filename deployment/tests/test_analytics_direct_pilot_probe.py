@@ -1,10 +1,11 @@
 """File: deployment/tests/test_analytics_direct_pilot_probe.py
 
-Purpose: Verify the private Analytics functional probe with a real local
-    synthetic HTTP fixture and test the fixed in-container transport boundary.
+Purpose: Verify inert synthetic report data, the private Analytics functional
+    probe and the fixed in-container transport boundary with local fixtures.
 Related: deployment/analytics_direct_pilot_probe.py and analytics_direct_compose.py.
 No real application, Docker endpoint, accounts or data are used.
 """
+from collections import Counter
 from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -26,6 +27,37 @@ FIXTURE = probe.PilotFixture(
     "00000000-0000-4000-8000-000000000002", 3, 2, "/qa/report",
 )
 TOKEN = "fixture.access.token"
+
+
+class SeedPlanTests(unittest.TestCase):
+    """The report fixture and portable seed data use one source of truth."""
+
+    def test_exact_report_payloads(self):
+        """Count real product event fields, including repeated session IDs."""
+        for fixture in (FIXTURE, replace(FIXTURE, pageviews=1, sessions=1),
+                        replace(FIXTURE, pageviews=5, sessions=4)):
+            with self.subTest(pageviews=fixture.pageviews, sessions=fixture.sessions):
+                events = probe.prepare_synthetic_report_events(fixture)
+                self.assertEqual(len(events), fixture.pageviews)
+                self.assertEqual(len({event["sessionId"] for event in events}), fixture.sessions)
+                self.assertTrue(all(set(event) == {"eventType", "path", "sessionId"}
+                                    and event["eventType"] == "pageview"
+                                    and event["path"] == fixture.path for event in events))
+                self.assertEqual(events, probe.prepare_synthetic_report_events(fixture))
+                output = json.dumps(events)
+                for excluded in (fixture.password, fixture.email, fixture.workspace,
+                                 fixture.foreign_workspace):
+                    self.assertNotIn(excluded, output)
+
+    def test_invalid_fixtures_are_rejected_without_seed_data(self):
+        """Do not prepare events for arbitrary users, invalid counts or paths."""
+        for fixture in (None, replace(FIXTURE, email="real@example.com"),
+                        replace(FIXTURE, pageviews=0), replace(FIXTURE, sessions=4),
+                        replace(FIXTURE, path="/other/report"),
+                        replace(FIXTURE, foreign_workspace=FIXTURE.workspace)):
+            with self.subTest(fixture=type(fixture).__name__):
+                with self.assertRaises(DirectReleaseHold):
+                    probe.prepare_synthetic_report_events(fixture)
 
 
 class TransportTests(unittest.TestCase):
@@ -98,6 +130,11 @@ class HttpFixtureTests(unittest.TestCase):
         """Serve a closed synthetic API; retain only the request sequence."""
         calls = []
         active = False
+        events = probe.prepare_synthetic_report_events(FIXTURE)
+        pageviews = len(events)
+        sessions = len({event["sessionId"] for event in events})
+        top_pages = [{"path": path, "views": views} for path, views in
+                     Counter(event["path"] for event in events).most_common()]
         user = {"id": FIXTURE.user_id, "email": FIXTURE.email}
         owner_path = f"/api/v1/workspaces/{FIXTURE.workspace}/summary?timeframe=7d"
         foreign_path = f"/api/v1/workspaces/{FIXTURE.foreign_workspace}/summary?timeframe=7d"
@@ -136,9 +173,9 @@ class HttpFixtureTests(unittest.TestCase):
                 if self.path == owner_path:
                     return self.reply(200, {
                         "success": True, "timeframe": "7d",
-                        "pageviews": 0 if fault == "report" else FIXTURE.pageviews,
-                        "uniqueSessions": FIXTURE.sessions,
-                        "topPages": [{"path": FIXTURE.path, "views": FIXTURE.pageviews}],
+                        "pageviews": 0 if fault == "report" else pageviews,
+                        "uniqueSessions": sessions,
+                        "topPages": top_pages,
                     })
                 if self.path == foreign_path:
                     return self.reply(200 if fault == "foreign" else 403, {"success": fault == "foreign"})

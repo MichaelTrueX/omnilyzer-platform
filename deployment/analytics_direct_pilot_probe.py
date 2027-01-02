@@ -1,7 +1,7 @@
 """File: deployment/analytics_direct_pilot_probe.py
 
-Purpose: Exercise the actual Analytics private pilot's existing JSON bearer,
-    Workspace report and session-revocation API without exporting credentials.
+Purpose: Prepare inert synthetic report events and exercise the actual private
+    pilot's JSON bearer, Workspace report and session-revocation API.
 Related: analytics_direct_compose.py, analytics_direct_release.py and ADR 0012;
     Analytics app/api/v1/auth/{login,me,logout}, workspaces and summary routes.
 The fixed DEV adapter owns host/container admission. This module does not
@@ -51,6 +51,24 @@ class PilotFixture:
                 raise ValueError
         except (ValueError, TypeError, AttributeError):
             raise DirectReleaseHold("invalid synthetic Analytics pilot fixture") from None
+
+
+def prepare_synthetic_report_events(fixture: PilotFixture) -> tuple[dict[str, str], ...]:
+    """Derive target-free event payloads for the expected synthetic report.
+
+    This is an in-memory plan for an independently provisioned, fresh isolated
+    fixture. It has no database or HTTP caller and no credentials, account or
+    Workspace identity in its output. Installation must supply the owner and
+    foreign Workspaces and seed the owner report exactly once before probing.
+    """
+    if type(fixture) is not PilotFixture:
+        raise DirectReleaseHold("invalid synthetic Analytics pilot fixture")
+    fixture.validate()
+    return tuple({
+        "eventType": "pageview",
+        "path": fixture.path,
+        "sessionId": f"qa-pilot-{index % fixture.sessions + 1:05d}",
+    } for index in range(fixture.pageviews))
 
 
 # Section 2: The existing signed image provides Node. Execute only this
